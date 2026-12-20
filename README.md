@@ -293,9 +293,25 @@ published name.
   folder with tiny real videos, pictures and subtitles (`reset` starts it over). Both read your
   folders from `dev/dev.env`: copy `dev/dev.env.example` to `dev/dev.env` and set them there.
   git ignores `dev.env`, so your paths stay on your machine.
+- `tests/` holds the tests (pytest). They use temporary folders and tiny videos made with ffmpeg,
+  never your media. See "Running the tests" below.
 - `unraid/potato.xml` is the template for Unraid's Apps tab, `unraid/icon.svg` the icon (`icon.png`
   is made from it, 512 × 512), and `ca_profile.xml` the page about this repository in Apps.
 - `screenshots/` holds the pictures for this page and for Apps, made with invented files.
+
+### Running the tests
+
+You need Python 3.13 or later and ffmpeg (with x265) on your PATH. From the repository folder:
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest
+```
+
+The tests cover the code that replaces and deletes files: shrinking, the swap with the original,
+recovering after a restart, the trash, and `check_delete_isolation.py`. Tests marked `xfail` show
+known gaps that haven't been fixed yet.
 
 ## License
 
