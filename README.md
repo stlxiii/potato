@@ -34,11 +34,6 @@ works on a computer too.
 
 ## Install on Unraid
 
-> **Not in Unraid's Apps tab yet.** Until potato is listed there, add it by hand (see
-> "Add it by hand" below).
-
-Once potato is listed:
-
 1. In Unraid, open the **Apps** tab and search for **potato**.
 2. Tap **Install**. In the form:
    - **Password:** choose the password you'll use to sign in.
@@ -57,6 +52,8 @@ Once potato is listed:
 3. Tap **Apply**, then open potato from the Docker tab (its icon → **WebUI**) and sign in.
 
 ### Add it by hand
+
+Only if you'd rather not use the Apps tab:
 
 1. Open the **Docker** tab and tap **Add Container** at the bottom.
 2. Set **Name** to `potato` and **Repository** to `ghcr.io/stlxiii/potato:latest`.
