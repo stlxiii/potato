@@ -79,26 +79,83 @@ def test_harmless_lines_pass(app_dir, line):
     assert result.returncode == 0, result.stdout
 
 
-@pytest.mark.xfail(strict=True, reason="Known gap: the check doesn't see these ways of overwriting a file")
 @pytest.mark.parametrize("line", [
     "Path(path).write_text('')",
     "Path(path).write_bytes(b'')",
     "shutil.copyfile(a, path)",
+    "copyfile(a, path)",
+    "shutil.copy(a, path)",
+    "shutil.copy2(a, path)",
+    "shutil.copytree(a, path)",
     "open(path, mode='r+')",
+    "open(path, 'rb+')",
+    "open(path, 'r+b')",
+    "open(path, 'ab')",
+    "open(path, 'x+')",
+    "Path(path).open('w')",
+    "os.open(path, os.O_WRONLY | os.O_TRUNC)",
+    "os.open(path, os.O_RDWR)",
+    "os.open(path, os.O_APPEND | os.O_CREAT | os.O_EXCL)",
 ])
-def test_other_ways_to_overwrite_are_caught(app_dir, line):
-    (app_dir / "web.py").write_text(f"import shutil\nfrom pathlib import Path\n\ndef go(path, a):\n    {line}\n")
+def test_other_ways_to_overwrite_fail(app_dir, line):
+    (app_dir / "web.py").write_text(f"import os, shutil\nfrom pathlib import Path\n\ndef go(path, a):\n    {line}\n")
 
     result = run(app_dir)
 
     assert result.returncode == 1
+    assert "web.py:5" in result.stdout
 
 
-@pytest.mark.xfail(strict=True, reason="Known gap: only .py files next to the check are read, not subfolders")
-def test_modules_in_subfolders_are_checked(app_dir):
+@pytest.mark.parametrize("line", [
+    "shutil.copyfileobj(stream, out)",       # writes to a file opened elsewhere, which the check sees
+    "os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)",   # only ever a new file
+    "settings = defaults.copy()",
+])
+def test_harmless_lines_pass_too(app_dir, line):
+    (app_dir / "web.py").write_text(f"import os, shutil\n\ndef go(path, stream, out, defaults):\n    {line}\n")
+
+    result = run(app_dir)
+
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("folder", ["pkg", "pkg/deeper", "templates"])
+def test_modules_in_subfolders_are_checked(app_dir, folder):
+    (app_dir / folder).mkdir(parents=True)
+    (app_dir / folder / "helpers.py").write_text("import os\nos.remove('x')\n")
+
+    result = run(app_dir)
+
+    assert result.returncode == 1
+    assert f"{folder}/helpers.py:2" in result.stdout
+
+
+def test_worker_py_in_a_subfolder_is_not_allowed(app_dir):
     (app_dir / "pkg").mkdir()
-    (app_dir / "pkg" / "helpers.py").write_text("import os\nos.remove('x')\n")
+    (app_dir / "pkg" / "worker.py").write_text("import os\nos.remove('x')\n")
 
     result = run(app_dir)
 
     assert result.returncode == 1
+    assert "pkg/worker.py:2" in result.stdout
+
+
+@pytest.mark.parametrize("folder", ["tests", "pkg/tests", ".venv/lib", ".git", "__pycache__"])
+def test_tests_and_hidden_folders_are_skipped(app_dir, folder):
+    (app_dir / folder).mkdir(parents=True)
+    (app_dir / folder / "test_files.py").write_text("import os\nos.remove('x')\n")
+
+    result = run(app_dir)
+
+    assert result.returncode == 0, result.stdout
+
+
+def test_virtual_environment_with_any_name_is_skipped(app_dir):
+    env = app_dir / "env"
+    (env / "lib").mkdir(parents=True)
+    (env / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (env / "lib" / "shutil.py").write_text("import os\nos.remove('x')\n")
+
+    result = run(app_dir)
+
+    assert result.returncode == 0, result.stdout

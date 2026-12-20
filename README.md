@@ -283,8 +283,9 @@ published name.
 - `app.py` is the web app (Flask, served by gunicorn). `worker.py` is the background process, the
   only code that deletes, moves or overwrites files. `run.py` starts both, switches to
   PUID:PGID, and copies their output to the Log page.
-  `check_delete_isolation.py` runs during the build and fails it if delete or move calls appear
-  anywhere but `worker.py`.
+  `check_delete_isolation.py` runs during the build and fails it if code that deletes, moves or
+  overwrites files appears anywhere but `worker.py` (subfolders included; `tests/` and virtual
+  environments are skipped).
 - `volumes.py` knows which folders are mounted, `media.py` builds the ffmpeg commands, `presets.py` holds the presets, `hardware.py` finds
   graphics chips, `settings.py` holds the options, and `db.py` holds the SQLite database.
 - `requirements.txt` pins the exact Python packages: raise the versions there to update them.
@@ -310,8 +311,7 @@ python3 -m venv .venv
 ```
 
 The tests cover the code that replaces and deletes files: shrinking, the swap with the original,
-recovering after a restart, the trash, and `check_delete_isolation.py`. Tests marked `xfail` show
-known gaps that haven't been fixed yet.
+recovering after a restart, the trash, and `check_delete_isolation.py`.
 
 ## License
 
