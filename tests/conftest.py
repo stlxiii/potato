@@ -90,6 +90,8 @@ def potato(tmp_path, monkeypatch) -> SimpleNamespace:
         monkeypatch.delenv(option.env, raising=False)
     monkeypatch.setenv("POTATO_SHRINK_HARDWARE", "off")
     monkeypatch.setenv("POTATO_SHRINK_PRIORITY", "normal")
+    # The tiny test clips all count as lean: tests that want the lean skip turn it on themselves.
+    monkeypatch.setenv("POTATO_SHRINK_LEAN_MBPS", "0")
     worker.RUNNING.clear()
 
     def add(clip: Path, rel: str) -> Path:

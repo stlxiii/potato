@@ -145,8 +145,38 @@ def specs(info: dict, path: Path) -> list[dict]:
     return [{"label": label, "text": " · ".join(filter(None, parts))} for label, parts in lines]
 
 
-def skip_reason(info: dict, opts: dict) -> str | None:
-    """Why this video should be left alone with this preset, or None."""
+def video_bitrate(info: dict) -> float:
+    """The main video's bitrate in bits per second, or 0 if it can't be told. When the file doesn't say,
+    it's the whole file's rate less the audio rates it gives, which errs on the high side."""
+    video = main_video(info)
+    if video is None:
+        return 0.0
+    tags = {k.upper(): v for k, v in (video.get("tags") or {}).items()}
+    own = _number(video.get("bit_rate")) or _number(tags.get("BPS")) or _number(tags.get("BPS-ENG"))
+    if own:
+        return own
+    form = info.get("format", {})
+    total = _number(form.get("bit_rate"))
+    if not total and duration(info):
+        total = _number(form.get("size")) * 8 / duration(info)
+    audio = 0.0
+    for s in info.get("streams", []):
+        if s.get("codec_type") == "audio":
+            t = {k.upper(): v for k, v in (s.get("tags") or {}).items()}
+            audio += _number(s.get("bit_rate")) or _number(t.get("BPS")) or _number(t.get("BPS-ENG"))
+    return max(total - audio, 0.0)
+
+
+def lean_floor(video: dict, mbps_at_1080p: float) -> float:
+    """The bitrate (bits per second) under which a video of this size counts as already lean:
+    mbps_at_1080p for 1920×1080, scaled by the number of pixels."""
+    pixels = int(video.get("width") or 0) * int(video.get("height") or 0)
+    return mbps_at_1080p * 1e6 * pixels / (1920 * 1080)
+
+
+def skip_reason(info: dict, opts: dict, lean_below: float = 0) -> str | None:
+    """Why this video should be left alone with this preset, or None. lean_below: the "Skip lean
+    videos" option, in Mb/s at 1080p (0: off)."""
     video = main_video(info)
     if video is None:
         return "It has no video track."
@@ -158,6 +188,10 @@ def skip_reason(info: dict, opts: dict) -> str | None:
     smaller = opts["height"] and int(video.get("height") or 0) > opts["height"]
     if opts["skip_same"] and video.get("codec_name") == target and not smaller:
         return f"It's already {CODECS[opts['codec']]}."
+    floor, rate = lean_floor(video, lean_below), video_bitrate(info)
+    if lean_below > 0 and not smaller and 0 < rate < floor:
+        size = f"{video['width']}×{video['height']}"
+        return f"It's already lean: {_rate(rate)} for {size}, under the {_rate(floor)} set in Options for that size."
     return None
 
 

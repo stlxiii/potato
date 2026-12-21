@@ -84,6 +84,10 @@ OPTIONS = [
     Option("shrink_min_saving", "POTATO_SHRINK_MIN_SAVING", "number", 5, "Minimum saving",
            "Keep the original unless the new file is at least this much smaller. "
            "The potato dialog can change it for one job.", "%", 0, 90, 1, section="potato"),
+    Option("shrink_lean_mbps", "POTATO_SHRINK_LEAN_MBPS", "number", 1.5, "Skip lean videos",
+           "Leave a video alone, without copying or encoding it, when its video bitrate is under this "
+           "for 1080p: it would hardly get smaller. Scaled for other sizes: four times as much for 4K, "
+           "under half for 720p. 0 tries every video.", "Mb/s", 0, 50, 0.1, section="potato"),
     Option("shrink_hardware", "POTATO_SHRINK_HARDWARE", "choice", "auto", "Hardware encoding",
            "Automatic uses a graphics chip when potato finds one: many times faster, with files a "
            "little bigger at the same quality. Off always uses the CPU.",

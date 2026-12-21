@@ -618,6 +618,14 @@ def run_shrink(job) -> None:
         problem = media.work_ready()
         if problem:
             raise ValueError(problem)
+        # Checked on the original first, so a video that would be left alone isn't copied for nothing.
+        lean = float(settings.get("shrink_lean_mbps"))
+        reason = media.skip_reason(media.probe(src), opts, lean)
+        if reason:
+            with db.connect() as conn:
+                finish_shrink(conn, shrink_id, "skipped", reason)
+            log(f"skipped shrinking {src_rel}: {reason}")
+            return
         before = src.stat()
         need = before.st_size * 2 + 2**30
         with RUNNING_LOCK:   # room the other videos being shrunk at the same time will still use
@@ -645,7 +653,7 @@ def run_shrink(job) -> None:
         progress.update("copying", 0, force=True)
         copy_file(src, work_src, lambda f: progress.update("copying", f))
         info = media.probe(work_src)
-        reason = media.skip_reason(info, opts)
+        reason = media.skip_reason(info, opts, lean)
         if reason:
             with db.connect() as conn:
                 finish_shrink(conn, shrink_id, "skipped", reason)
