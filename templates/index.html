@@ -38,6 +38,8 @@
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-potato" viewBox="0 0 24 24"><path d="M8.5 4.2c3-1.6 7.4-1 9.6 1.6 2.3 2.7 2.4 7.3.4 10.6-2 3.3-6 4.7-9.4 3.5-3.4-1.2-5.6-4.6-5.3-8.1.2-3.2 1.9-6.1 4.7-7.6z"/><path d="M9 9.2h.01M14.5 8h.01M15.6 13.4h.01M10.2 14.6h.01"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-rename" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+    <symbol id="i-view" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   </svg>
 
   <header class="top">
@@ -110,9 +112,11 @@
           data-kind="{{ item.kind }}" data-size="{{ item.size }}" data-size-h="{{ item.size_h }}" data-mtime="{{ item.mtime }}"
           data-hidden="{{ 1 if item.hidden else 0 }}" data-deleted="{{ 1 if item.deleted else 0 }}" data-own-mark="{{ 1 if item.own_mark else 0 }}"
           data-removable="{{ 1 if item.removable else 0 }}" data-shrinkable="{{ 1 if item.shrinkable else 0 }}" data-mounted="{{ item.mounted }}"
-          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}">
+          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"{% if item.viewable %} data-view="{{ url_for('view', path=item.rel) }}"{% endif %}>
         {% if item.is_dir %}
         <a class="row-main" href="{{ url_for('index', path=item.rel) }}">
+        {% elif item.viewable %}
+        <a class="row-main" href="{{ url_for('view', path=item.rel) }}">
         {% else %}
         <div class="row-main">
         {% endif %}
@@ -123,7 +127,7 @@
             {% if item.deleted %}<span class="badge del"></span>{% endif %}
             <span class="meta">{% if item.is_dir or show_sizes %}<span class="m-size">{{ (('Folder · ' ~ item.size_h) if item.size_h else 'Folder') if item.is_dir else item.size_h }}</span> · {% endif %}<time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
           </span>
-        {% if item.is_dir %}</a>{% else %}</div>{% endif %}
+        {% if item.is_dir or item.viewable %}</a>{% else %}</div>{% endif %}
         {% if show_sizes %}<span class="cols size">{{ (item.size_h or '—') if item.is_dir else item.size_h }}</span>{% endif %}
         <span class="cols"><time class="m-date" datetime="{{ item.mtime_iso }}">{{ item.mtime_text }}</time></span>
         <span class="acts">
@@ -154,6 +158,8 @@
         <div style="min-width:0"><h2 id="sheet-name"></h2><p id="sheet-meta"></p></div>
       </div>
       <div class="stack">
+        <a class="btn" id="sheet-view" href="#"><svg class="i"><use href="#i-view"/></svg>View</a>
+        <button class="btn" type="button" id="sheet-rename"><svg class="i"><use href="#i-rename"/></svg>Rename…</button>
         <button class="btn" type="button" id="sheet-copy"><svg class="i"><use href="#i-copy"/></svg>Copy to…</button>
         <button class="btn" type="button" id="sheet-move"><svg class="i"><use href="#i-move"/></svg>Move to…</button>
         <button class="btn" type="button" id="sheet-potato"><svg class="i"><use href="#i-potato"/></svg>Potato: shrink…</button>
@@ -355,6 +361,19 @@
 
   <form id="restore-form" method="post" action="{{ url_for('restore') }}" hidden><input type="hidden" name="path"></form>
 
+  <dialog id="rename" tabindex="-1">
+    <form class="dlg" id="rename-form" novalidate>
+      <h2 id="rename-title">Rename</h2>
+      <input type="text" name="name" required maxlength="255" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+      <p class="note" id="rename-note" hidden></p>
+      <p class="note err" id="rename-error" hidden></p>
+      <div class="row2">
+        <button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn primary" type="submit" id="rename-go">Rename</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="newfolder">
     <form class="dlg" method="post" action="{{ url_for('mkdir') }}">
       <input type="hidden" name="path" value="{{ rel_path }}">
@@ -471,19 +490,21 @@
       const icon = $('#sheet-icon');
       icon.className = 'ficon k-' + row.dataset.kind;
       icon.querySelector('use').setAttribute('href', '#i-' + row.dataset.kind);
-      $('#sheet-delete').hidden = deleted || READ_ONLY;
+      $('#sheet-view').hidden = !row.dataset.view;
+      if (row.dataset.view) $('#sheet-view').href = row.dataset.view;
+      $('#sheet-delete').hidden = $('#sheet-rename').hidden = deleted || READ_ONLY;
       $('#sheet-copy').hidden = deleted || READ_ONLY; $('#sheet-move').hidden = deleted || READ_ONLY;
       $('#sheet-potato').hidden = deleted || READ_ONLY || !(dir || row.dataset.kind === 'video');
       $('#sheet-restore').hidden = !own;
       const removable = row.dataset.removable === '1', shrinkable = row.dataset.shrinkable === '1';
-      $('#sheet-delete').disabled = $('#sheet-move').disabled = !removable;
+      $('#sheet-delete').disabled = $('#sheet-move').disabled = $('#sheet-rename').disabled = !removable;
       $('#sheet-potato').disabled = !shrinkable;
       let why = '';
       if (deleted) why = purgeText(row) + (own ? '' : '. Restore that folder to get it back.');
       else if (READ_ONLY) why = 'Read-only mode is on, so nothing can be changed.';
-      else if (row.dataset.mounted === 'inside') why = 'It has a mounted folder inside, so it can’t be moved or deleted.';
-      else if (row.dataset.mounted === 'self') why = 'A mounted folder can’t be moved or deleted.' + (shrinkable ? '' : ' It’s read-only, so its videos can’t be shrunk.');
-      else if (!removable) why = 'Read-only: this can’t be moved' + (shrinkable || $('#sheet-potato').hidden ? ' or deleted.' : ', shrunk or deleted.');
+      else if (row.dataset.mounted === 'inside') why = 'It has a mounted folder inside, so it can’t be renamed, moved or deleted.';
+      else if (row.dataset.mounted === 'self') why = 'A mounted folder can’t be renamed, moved or deleted.' + (shrinkable ? '' : ' It’s read-only, so its videos can’t be shrunk.');
+      else if (!removable) why = 'Read-only: this can’t be renamed, moved' + (shrinkable || $('#sheet-potato').hidden ? ' or deleted.' : ', shrunk or deleted.');
       const note = $('#sheet-note');
       note.hidden = !why;
       note.textContent = why;
@@ -495,6 +516,51 @@
     $('#sheet-move').addEventListener('click', () => { sheet.close(); openPicker('move', [current]); });
     $('#sheet-potato').addEventListener('click', () => { sheet.close(); openPotato([current]); });
     $('#sheet-restore').addEventListener('click', () => { sheet.close(); restore(current); });
+    $('#sheet-rename').addEventListener('click', () => { sheet.close(); openRename(current); });
+
+    // Rename: the worker does it while the request waits, then the folder reloads.
+    const renameDlg = $('#rename'), renameForm = $('#rename-form'), renameErr = $('#rename-error'), renameGo = $('#rename-go');
+    const renameField = renameForm.elements.name;
+    let renameRow = null;
+    const extOf = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i).toLowerCase() : ''; };
+    const renameCheck = () => {
+      // A file whose type changes may stop opening in the apps that use it: say so.
+      const row = renameRow, before = extOf(row.dataset.name), after = extOf(renameField.value.trim());
+      const note = $('#rename-note');
+      note.hidden = row.dataset.dir === '1' || before === after;
+      note.textContent = after ? `The file type changes from “${before || 'none'}” to “${after}”.` : `The name no longer ends in “${before}”.`;
+    };
+    const openRename = (row) => {
+      renameRow = row;
+      const name = row.dataset.name, dir = row.dataset.dir === '1';
+      $('#rename-title').textContent = `Rename “${name}”`;
+      renameField.value = name;
+      renameErr.hidden = true; renameGo.disabled = false;
+      renameCheck();
+      renameDlg.showModal();
+      renameField.focus();
+      // The name without its extension is selected, ready to type over.
+      const ext = dir ? '' : extOf(name);
+      renameField.setSelectionRange(0, name.length - ext.length);
+    };
+    renameField.addEventListener('input', () => { renameErr.hidden = true; renameCheck(); });
+    renameForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = renameField.value.trim();
+      const fail = (msg) => { renameErr.textContent = msg; renameErr.hidden = false; renameGo.disabled = false; };
+      if (!name) return fail('Type a name.');
+      if (name === renameRow.dataset.name) { renameDlg.close(); return; }
+      if (name.includes('/')) return fail('Names can’t contain “/”.');
+      renameGo.disabled = true;
+      let r = null;
+      try { r = await post({{ url_for('rename_item') | tojson }}, { path: renameRow.dataset.rel, name }); }
+      catch { return fail('Couldn’t reach potato. Check the connection and try again.'); }
+      if (!r) return;
+      if (!r.ok) return fail(r.error || 'Couldn’t rename it.');
+      renameDlg.close();
+      try { sessionStorage.setItem('potato.toasts', JSON.stringify([[r.message, 'success']])); } catch {}
+      location.reload();
+    });
     list.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;

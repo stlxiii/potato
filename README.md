@@ -19,8 +19,8 @@ works on a computer too.
 - **Safe by design:** an original is only replaced once the new file has been checked, and it waits
   in the trash before it's deleted. Videos that wouldn't get meaningfully smaller are left alone.
 - **See what you've saved:** the bottom of every page shows the total space saved.
-- **Also a simple file manager:** browse, upload, make folders, copy, move and delete, with a
-  trash you can restore from.
+- **Also a simple file manager:** browse, upload, make folders, rename, copy, move and delete,
+  with a trash you can restore from. Text and Markdown notes open right in the page.
 
 <p align="center">
   <img src="screenshots/tablet.png" width="97%" alt="A folder of movies on a tablet, with one being shrunk and the total space saved at the bottom">
@@ -223,13 +223,20 @@ Other variables:
 
 ## The file manager
 
+- **Rename** changes a name within its folder. It never replaces another item: if the name is
+  taken, potato says so. Something being copied, moved or shrunk can be renamed once that's done;
+  videos waiting in the potato queue follow the new name.
+- **`.txt` and `.md` files** open when you tap them: text as it is, Markdown formatted. Potato
+  doesn't offer other files for opening or download. Links in a Markdown file to other `.md` or
+  `.txt` files on the server open those; pictures show their description instead, and HTML in the
+  file is shown as text, never run.
 - **Delete** puts an item in the trash (the trash button at the top right). It's really deleted
   after the delay set in Options, and until then you can restore it. **Delete now** skips the wait.
 - **Select** (next to Filters) lets you pick several items to copy, move, delete or shrink
   together. Copies and moves run in the background with a progress card. Nothing is ever
   overwritten: if a name is taken, the new item gets a number, as in `file (1).txt`.
-- **The ⋯ button** on a file or folder opens everything you can do with it: copy, move, shrink or
-  delete. For a video, its format is at the bottom: length, codec, resolution, audio and
+- **The ⋯ button** on a file or folder opens everything you can do with it: rename, copy, move,
+  shrink or delete. For a video, its format is at the bottom: length, codec, resolution, audio and
   subtitles.
 - If the main page would show nothing but one mounted folder, potato opens that folder instead.
 - **Upload** and **New folder** appear in folders potato can write to. An upload waits in the work

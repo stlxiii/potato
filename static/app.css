@@ -352,3 +352,33 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .foot.savings .i { width: 18px; height: 18px; color: #a16207; display: inline-block; vertical-align: -4px; margin-right: 6px; }
 .foot.savings + .foot { margin-top: 0; }
 .dlg .opt .note.hw { font-size: .8125rem; margin: 0 0 4px; }
+
+/* Viewing a .md or .txt file */
+@media (max-width: 600px) {
+  .titlebar.page { justify-content: flex-start; gap: 8px; }
+  .titlebar.page h1 { display: block; font-size: 1.125rem; }
+}
+.cut-note { color: var(--muted); font-size: .875rem; margin: 0 4px 10px; }
+.doc { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 22px 12px;
+  line-height: 1.6; overflow-wrap: anywhere; }
+.doc > :first-child { margin-top: 12px; }
+.doc h1, .doc h2, .doc h3, .doc h4, .doc h5, .doc h6 { line-height: 1.25; margin: 1.4em 0 .5em; }
+.doc h1 { font-size: 1.6rem; } .doc h2 { font-size: 1.3rem; } .doc h3 { font-size: 1.1rem; }
+.doc h1, .doc h2 { padding-bottom: .25em; border-bottom: 1px solid var(--border); }
+.doc p, .doc ul, .doc ol, .doc blockquote, .doc pre, .doc table { margin: 0 0 1em; }
+.doc ul, .doc ol { padding-left: 1.6em; }
+.doc li + li { margin-top: .2em; }
+.doc a[href] { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.doc a:not([href]) { text-decoration: underline dotted; text-underline-offset: 2px; }
+.doc code { font: .875em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface-2); padding: .1em .35em; border-radius: 5px; }
+.doc pre { background: var(--surface-2); padding: 12px 14px; border-radius: 10px; overflow-x: auto; overflow-wrap: normal; }
+.doc pre code { background: none; padding: 0; font-size: .8125rem; }
+.doc blockquote { margin-left: 0; padding: 0 0 0 14px; border-left: 3px solid var(--border); color: var(--muted); }
+.doc hr { border: 0; border-top: 1px solid var(--border); margin: 1.6em 0; }
+.doc table { border-collapse: collapse; display: block; overflow-x: auto; overflow-wrap: normal; }
+.doc th, .doc td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
+.doc th { background: var(--surface-2); }
+.doc .img-alt { display: inline-block; color: var(--muted); font-size: .875rem; border: 1px dashed var(--border); border-radius: 8px; padding: 2px 8px; }
+.doc.plain { padding: 14px 16px; }
+.doc.plain pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.doc.plain pre { background: none; padding: 0; border-radius: 0; overflow-x: visible; }

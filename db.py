@@ -33,13 +33,13 @@ CREATE TABLE IF NOT EXISTS log (
     line TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS log_by_source ON log (source, id);
--- Copy and move jobs. The web app queues them; worker.py carries them out.
+-- Copy, move and rename jobs. The web app queues them; worker.py carries them out.
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL,              -- copy | move
+    kind TEXT NOT NULL,              -- copy | move | rename
     src TEXT NOT NULL,               -- item to copy or move, relative to DATA_ROOT
     dest_dir TEXT NOT NULL,          -- folder to put it in
-    dest TEXT,                       -- where it ended up (set by the worker)
+    dest TEXT,                       -- where it ended up (set by the worker; for a rename, the new path)
     is_dir INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',   -- pending | running | cancelling | done | failed | cancelled
     total_bytes INTEGER NOT NULL DEFAULT 0,
@@ -296,10 +296,10 @@ def add_jobs(kind: str, items: list[tuple[str, bool]], dest_dir: str) -> int:
 
 
 def jobs_view(recent_seconds: int = 600) -> list[sqlite3.Row]:
-    """Jobs still to do or under way, and ones that finished in the last few minutes."""
+    """Copies and moves still to do or under way, and ones that finished in the last few minutes."""
     with connect() as conn:
         return conn.execute(
-            f"""SELECT * FROM jobs WHERE status IN ({','.join('?' * len(JOB_ACTIVE))}) OR finished_at >= ?
+            f"""SELECT * FROM jobs WHERE kind != 'rename' AND (status IN ({','.join('?' * len(JOB_ACTIVE))}) OR finished_at >= ?)
                 ORDER BY id""",
             (*JOB_ACTIVE, int(time.time()) - recent_seconds),
         ).fetchall()
@@ -376,4 +376,49 @@ def rename_marks(old: str, new: str, conn: sqlite3.Connection) -> None:
     conn.execute(
         "UPDATE marks SET rel = ? || substr(rel, ?) WHERE rel LIKE ? ESCAPE '\\' AND status IN ('pending', 'deleting')",
         (new, len(old) + 1, old.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"),
+    )
+
+
+def under(rel: str, top: str) -> bool:
+    """Whether rel is top or something inside it."""
+    return rel == top or rel.startswith(top + "/")
+
+
+def in_use(rel: str) -> str | None:
+    """Why the item at rel can't be renamed now (a copy, move or shrink involves it), or None."""
+    with connect() as conn:
+        jobs = conn.execute(
+            f"SELECT src, dest_dir, dest FROM jobs WHERE kind IN ('copy', 'move') AND status IN ({','.join('?' * len(JOB_ACTIVE))})",
+            JOB_ACTIVE).fetchall()
+        shrinks = conn.execute(
+            "SELECT src, temp, old, dest FROM shrinks WHERE status IN ('running', 'cancelling')").fetchall()
+    for job in jobs:
+        if (under(job["src"], rel) or under(rel, job["src"]) or under(job["dest_dir"], rel)
+                or (job["dest"] and (under(job["dest"], rel) or under(rel, job["dest"])))):
+            return "it's being copied or moved. Try again once that's done"
+    for shrink in shrinks:
+        if any(p and under(p, rel) for p in (shrink["src"], shrink["temp"], shrink["old"], shrink["dest"])):
+            return "a video in it is being shrunk. Try again once that's done" if shrink["src"] != rel \
+                else "it's being shrunk. Try again once that's done"
+    return None
+
+
+def add_rename(src: str, dest: str, is_dir: bool) -> int:
+    """Queue renaming src to dest (in the same folder) for the worker. Returns the job's id."""
+    with connect() as conn:
+        return conn.execute(
+            "INSERT INTO jobs (kind, src, dest_dir, dest, is_dir, created_at) VALUES ('rename', ?, ?, ?, ?, ?)",
+            (src, os.path.dirname(src), dest, int(is_dir), int(time.time()))).lastrowid
+
+
+def job(job_id: int) -> sqlite3.Row | None:
+    with connect() as conn:
+        return conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+
+
+def rename_shrinks(old: str, new: str, conn: sqlite3.Connection) -> None:
+    """After an item is renamed, keep videos at or inside it that wait to be shrunk pointing at them."""
+    conn.execute(
+        "UPDATE shrinks SET src = ? || substr(src, ?) WHERE status = 'pending' AND (src = ? OR src LIKE ? ESCAPE '\\')",
+        (new, len(old) + 1, old, old.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"),
     )

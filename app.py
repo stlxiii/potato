@@ -10,12 +10,16 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from flask import Flask, Request, flash, g, jsonify, redirect, render_template, request, session, url_for
+from markdown_it import MarkdownIt
+from markdown_it.common.utils import escapeHtml
+from markupsafe import Markup
 
 import db
 import hardware
@@ -109,6 +113,15 @@ KINDS = {
     "text": {".srt", ".sub", ".ass", ".ssa", ".vtt", ".idx", ".txt", ".nfo", ".md", ".log", ".json", ".xml", ".csv", ".pdf"},
     "archive": {".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".tgz", ".iso"},
 }
+
+
+# The only files potato shows: as a page of text, never as the file itself.
+VIEWABLE = {".md", ".txt"}
+VIEW_MAX = 1024 * 1024  # bytes shown; the rest of a bigger file is left out
+
+
+def viewable(path: Path) -> bool:
+    return path.suffix.lower() in VIEWABLE
 
 
 def kind_of(path: Path) -> str:
@@ -488,6 +501,7 @@ def index():
                 "shrinkable": shrinkable,
                 "mounted": "self" if is_mount else "inside" if holds_volume else "",
                 "kind": "folder" if is_dir else kind_of(path),
+                "viewable": not is_dir and viewable(path),
                 "size": (sizes or {}).get(rel, 0) if is_dir else st.st_size,
                 "size_h": (human_size(sizes[rel]) if sizes and rel in sizes else "") if is_dir else human_size(st.st_size),
                 "mtime": int(st.st_mtime),
@@ -608,6 +622,68 @@ def mkdir():
     except (ValueError, OSError):
         flash("Could not create folder.", "error")
     return redirect(url_for("index", path=folder))
+
+
+def sentence(text: str) -> str:
+    """An error from a check, as a sentence for the page."""
+    text = text[:1].upper() + text[1:]
+    return text if text.endswith((".", "?", "!")) else text + "."
+
+
+def new_name(raw: str) -> str:
+    """A name typed for renaming, or ValueError. Spaces at either end are dropped."""
+    name = raw.strip()
+    if not name:
+        raise ValueError("Type a name.")
+    if name in (".", "..") or "/" in name or any(unicodedata.category(c) == "Cc" for c in name):
+        raise ValueError("Names can't be “.” or “..”, or contain “/” or control characters.")
+    if len(name.encode()) > 255:
+        raise ValueError("That name is too long.")
+    return name
+
+
+RENAME_WAIT = 10  # seconds to wait for the worker
+
+
+@app.route("/rename", methods=["POST"])
+def rename_item():
+    """Rename an item (path) to name, in the same folder. worker.py does it; this waits for the outcome,
+    so the page can show it at once."""
+    if read_only():
+        return jsonify(ok=False, error=READ_ONLY_MESSAGE), 409
+    try:
+        parent, path = item_at(request.form.get("path", ""))
+        rel = relative(path)
+        name = new_name(request.form.get("name", ""))
+        if name == path.name:
+            raise ValueError("That's already its name.")
+        if mark_for(rel, db.active_marks()):
+            raise ValueError("It's in the trash. Restore it first.")
+        if not can_remove(path):
+            raise ValueError("It's read-only or has a mounted volume inside, so it can't be renamed.")
+        dest = parent / name
+        # A change of capitals only, on a disk that ignores them, finds the item itself: fine.
+        if (dest.exists() or dest.is_symlink()) and not os.path.samestat(path.lstat(), dest.lstat()):
+            raise ValueError(f"There's already something called “{name}” here.")
+        busy = db.in_use(rel)
+        if busy:
+            raise ValueError(busy)
+    except (ValueError, OSError) as exc:
+        return jsonify(ok=False, error=sentence(str(exc)) if isinstance(exc, ValueError) else "Couldn't rename it."), 400
+    job_id = db.add_rename(rel, relative(dest), path.is_dir() and not path.is_symlink())
+    note(f"rename requested: {rel} → {name}")
+    deadline = time.monotonic() + RENAME_WAIT
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        row = db.job(job_id)
+        if row["status"] == "done":
+            return jsonify(ok=True, message=f"Renamed to “{name}”.")
+        if row["status"] == "failed":
+            return jsonify(ok=False, error=row["note"]), 409
+    db.cancel_job(job_id)  # one the worker never picked up is dropped, not done some time later
+    if db.job(job_id)["status"] == "cancelled":
+        return jsonify(ok=False, error="The worker didn't answer, so nothing was renamed. Check the Log."), 503
+    return jsonify(ok=True, message="The rename is taking longer than usual. Reload in a moment to see it.")
 
 
 @app.route("/delete", methods=["POST"])
@@ -850,6 +926,83 @@ def stop_counting() -> None:
     with size_cond:
         size_queue.clear()
         size_stop.set()
+
+
+def read_text(path: Path) -> tuple[str, bool]:
+    """The start of a text file (up to VIEW_MAX bytes) as text, and whether some was left out.
+    ValueError if it isn't text."""
+    with open(path, "rb") as f:
+        data = f.read(VIEW_MAX + 1)
+    cut = len(data) > VIEW_MAX
+    data = data[:VIEW_MAX]
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace"), cut
+    if b"\0" in data:
+        raise ValueError("not a text file")
+    for trim in range(4 if cut else 1):  # the cut may split a character in two
+        try:
+            return data[:len(data) - trim].decode("utf-8-sig"), cut
+        except UnicodeDecodeError:
+            pass
+    return data.decode("cp1252", errors="replace"), cut  # older Windows files
+
+
+def md_link(self, tokens, idx, options, env):
+    """Links in Markdown: web links open in a new tab; links to .md and .txt files next to it open
+    them in potato; other links to files on the server do nothing, as potato doesn't serve files."""
+    token = tokens[idx]
+    href = token.attrGet("href") or ""
+    if urlsplit(href).scheme:
+        token.attrSet("target", "_blank")
+        token.attrSet("rel", "noopener noreferrer")
+    elif not href.startswith("#"):
+        parts = urlsplit(href)
+        target = posixpath.normpath(posixpath.join(env["folder"], unquote(parts.path)))
+        try:
+            ok = not href.startswith("/") and viewable(Path(target)) and safe_path(target).is_file()
+        except (ValueError, OSError):
+            ok = False
+        if ok:
+            token.attrSet("href", url_for("view", path=target) + (f"#{parts.fragment}" if parts.fragment else ""))
+        else:
+            token.attrs.pop("href", None)
+            token.attrSet("title", "Potato only opens .md and .txt files")
+    return self.renderToken(tokens, idx, options, env)
+
+
+def md_image(self, tokens, idx, options, env):
+    """Images aren't shown (potato doesn't serve files, and pages may only load potato's own images):
+    their description stands in."""
+    alt = self.renderInlineAsText(tokens[idx].children or [], options, env)
+    return f'<span class="img-alt">{escapeHtml("Picture" + (": " + alt if alt else ""))}</span>'
+
+
+# CommonMark plus tables and strikethrough. html=False: HTML in a file is shown as text, never run.
+MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
+MARKDOWN.add_render_rule("link_open", md_link)
+MARKDOWN.add_render_rule("image", md_image)
+
+
+@app.route("/view")
+def view():
+    """Show a .md or .txt file as a page: Markdown formatted, text as it is."""
+    rel_in = request.args.get("path", "")
+    try:
+        path = safe_path(rel_in)
+        if not (path.is_file() and viewable(path) and viewable(Path(rel_in))):
+            raise ValueError("Only .md and .txt files can be shown")
+        st = path.stat()
+        text, cut = read_text(path)
+    except (ValueError, OSError):
+        flash("That file can't be shown.", "error")
+        return redirect(url_for("index", path=posixpath.dirname(rel_in)))
+    folder = folder_arg(path.parent)
+    markdown = path.suffix.lower() == ".md"
+    modified = datetime.fromtimestamp(st.st_mtime)
+    return render_template("view.html", name=path.name, folder=folder, folder_name=Path(folder).name or "Files",
+                           markdown=markdown, text=text, cut=cut, cut_h=human_size(VIEW_MAX), size_h=human_size(st.st_size),
+                           mtime_text=modified.strftime("%b %d, %Y %H:%M"), mtime_iso=modified.isoformat(timespec="minutes"),
+                           body=Markup(MARKDOWN.render(text, {"folder": folder})) if markdown else None)
 
 
 @app.route("/video-info")

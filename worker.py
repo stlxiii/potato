@@ -2,8 +2,8 @@
 
 It removes items the file manager marked for deletion once their delay has passed
 (the Delete after option, default 8 hours), after checking each one is still the
-item that was marked. It also carries out the copy and move jobs the file manager
-queues (see "Copy and move" below), and shrinks videos for potato (see "Potato" below).
+item that was marked. It also carries out the copy, move and rename jobs the file manager
+queues (see "Copy and move" and "Rename" below), and shrinks videos for potato (see "Potato" below).
 """
 import errno
 import json
@@ -29,6 +29,9 @@ import volumes
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
 POLL_SECONDS = int(os.environ.get("POTATO_WORKER_POLL_SECONDS", "5"))
 state = {"delay": None, "read_only": None}
+# Held while deleting an item and while renaming one, so a delete never works from a path a
+# rename just changed (and the other way round).
+FILES_LOCK = threading.Lock()
 
 
 def hours(seconds: int) -> str:
@@ -48,7 +51,7 @@ def check_options() -> bool:
     read_only = bool(settings.get("read_only"))
     if read_only != state["read_only"]:
         if read_only:
-            log("read-only mode is on: not deleting, copying or moving anything until it's turned off")
+            log("read-only mode is on: not deleting, copying, moving or renaming anything until it's turned off")
         elif state["read_only"] is not None:
             log("read-only mode is off: back to work")
         state["read_only"] = read_only
@@ -91,11 +94,12 @@ def finish(conn, row_id: int, status: str, error: str | None = None) -> None:
 
 
 def process(conn, row) -> None:
-    rel = row["rel"]
     # Claim the row so a restore from the web app can't race with the delete.
     if conn.execute("UPDATE marks SET status = 'deleting' WHERE id = ? AND status = 'pending'",
                     (row["id"],)).rowcount == 0:
         return
+    row = conn.execute("SELECT * FROM marks WHERE id = ?", (row["id"],)).fetchone()  # a rename may have moved it
+    rel = row["rel"]
     try:
         path = target_for(rel)
         if not path.exists() and not path.is_symlink():
@@ -131,7 +135,7 @@ def run_once() -> None:
         for row in rows:
             if settings.get("read_only"):
                 break  # turned on part way through
-            with db.connect() as conn:
+            with FILES_LOCK, db.connect() as conn:
                 process(conn, row)
     keep = now - settings.get("history_days") * 86400
     with db.connect() as conn:
@@ -321,14 +325,15 @@ def run_job(job) -> None:
             try:
                 if dest.exists() or dest.is_symlink():
                     raise FileExistsError(errno.EEXIST, "name taken")
-                os.rename(src, dest)  # same mount: instant
+                with FILES_LOCK:
+                    os.rename(src, dest)  # same mount: instant
+                    with db.connect() as conn:
+                        db.rename_marks(src_rel, dest_rel, conn)
+                        finish_job(conn, job_id, "done", "Moved.")
             except OSError as exc:
                 if exc.errno != errno.EXDEV:
                     raise
             else:
-                with db.connect() as conn:
-                    db.rename_marks(src_rel, dest_rel, conn)
-                    finish_job(conn, job_id, "done", "Moved.")
                 log(f"moved {src_rel} → {dest_rel}")
                 return
 
@@ -375,6 +380,14 @@ def recover_jobs() -> None:
         src = ROOT / job["src"]
         dest = ROOT / job["dest"] if job["dest"] else None
         src_there = src.exists() or src.is_symlink()
+        if job["kind"] == "rename":  # one rename: done or not, nothing to clean up
+            done = not src_there and dest is not None and (dest.exists() or dest.is_symlink())
+            with db.connect() as conn:
+                if done:
+                    db.rename_marks(job["src"], job["dest"], conn)
+                    db.rename_shrinks(job["src"], job["dest"], conn)
+                finish_job(conn, job["id"], "done" if done else "failed", "Renamed." if done else "Interrupted by a restart. Try again.")
+            continue
         if job["kind"] == "move" and dest is not None and not src_there and (dest.exists() or dest.is_symlink()):
             with db.connect() as conn:
                 db.rename_marks(job["src"], job["dest"], conn)
@@ -389,7 +402,7 @@ def recover_jobs() -> None:
 
 def claim_job():
     with db.connect() as conn:
-        job = conn.execute("SELECT * FROM jobs WHERE status = 'pending' ORDER BY id LIMIT 1").fetchone()
+        job = conn.execute("SELECT * FROM jobs WHERE status = 'pending' AND kind IN ('copy', 'move') ORDER BY id LIMIT 1").fetchone()
         if job and conn.execute("UPDATE jobs SET status = 'running' WHERE id = ? AND status = 'pending'",
                                 (job["id"],)).rowcount:
             return job
@@ -406,6 +419,73 @@ def transfer_loop() -> None:
             run_job(job)
         except Exception as exc:  # keep going with the next job
             log(f"error in copy or move: {exc!r}")
+            time.sleep(5)
+
+
+# ---- Rename ---------------------------------------------------------------------
+# The web app queues a rename and waits for it, so this thread picks renames up within a
+# fraction of a second, apart from the copies and moves (which can take hours). An item
+# is renamed only within its own folder and never over another one.
+
+def rename_problem(src: Path, src_rel: str, dest: Path, dest_rel: str) -> str | None:
+    """Why src can't be renamed to dest now, or None. The web app checked the same before queueing."""
+    if not src.exists() and not src.is_symlink():
+        return "it's no longer there"
+    if dest.parent != src.parent or dest.name in ("", ".", ".."):
+        return "that isn't a name in the same folder"
+    if in_trash(src_rel):
+        return "it's in the trash"
+    if not os.access(src.parent, os.W_OK):
+        return "its folder is read-only"
+    if is_real_dir(src) and volumes.has_volume(src):
+        return "it has a mounted volume inside"
+    if dest.exists() or dest.is_symlink():
+        # A change of capitals only, on a disk that ignores them, finds the item itself: fine.
+        if not os.path.samestat(src.lstat(), dest.lstat()):
+            return f"there's already something called “{dest.name}” in that folder"
+    return db.in_use(src_rel)
+
+
+def run_rename(job) -> None:
+    job_id, src_rel, dest_rel = job["id"], job["src"], job["dest"]
+    try:
+        src, dest = target_for(src_rel), target_for(dest_rel)
+        with FILES_LOCK:
+            problem = rename_problem(src, src_rel, dest, dest_rel)
+            if problem:
+                raise ValueError(problem)
+            os.rename(src, dest)
+            with db.connect() as conn:  # the trash and the potato queue follow the new name
+                db.rename_marks(src_rel, dest_rel, conn)
+                db.rename_shrinks(src_rel, dest_rel, conn)
+                finish_job(conn, job_id, "done", "Renamed.")
+        log(f"renamed {src_rel} → {dest.name}")
+    except (OSError, ValueError) as exc:
+        reason = getattr(exc, "strerror", None) or str(exc)
+        with db.connect() as conn:
+            finish_job(conn, job_id, "failed", f"Couldn’t rename it: {reason}.")
+        log(f"could not rename {src_rel} to {os.path.basename(dest_rel)}: {reason}")
+
+
+def claim_rename():
+    with db.connect() as conn:
+        job = conn.execute("SELECT * FROM jobs WHERE status = 'pending' AND kind = 'rename' ORDER BY id LIMIT 1").fetchone()
+        if job and conn.execute("UPDATE jobs SET status = 'running' WHERE id = ? AND status = 'pending'",
+                                (job["id"],)).rowcount:
+            return job
+    return None
+
+
+def rename_loop() -> None:
+    while True:
+        try:
+            job = None if settings.get("read_only") else claim_rename()
+            if job is None:
+                time.sleep(0.25)
+                continue
+            run_rename(job)
+        except Exception as exc:  # keep going with the next one
+            log(f"error in rename: {exc!r}")
             time.sleep(5)
 
 
@@ -704,7 +784,7 @@ def claim_shrink():
         job = conn.execute("SELECT * FROM shrinks WHERE status = 'pending' ORDER BY id LIMIT 1").fetchone()
         if job and conn.execute("UPDATE shrinks SET status = 'running', note = NULL WHERE id = ? AND status = 'pending'",
                                 (job["id"],)).rowcount:
-            return job
+            return conn.execute("SELECT * FROM shrinks WHERE id = ?", (job["id"],)).fetchone()  # a rename may have changed src
     return None
 
 
@@ -758,6 +838,7 @@ def main() -> None:
     recover_jobs()
     recover_shrinks()
     threading.Thread(target=transfer_loop, daemon=True).start()
+    threading.Thread(target=rename_loop, daemon=True).start()
     threading.Thread(target=shrink_loop, daemon=True).start()
     while True:
         try:

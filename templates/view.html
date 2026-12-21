@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Files">
+  <title>{% if dev %}Dev · {% endif %}{{ name }} · Files</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_v) }}">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-potato" viewBox="0 0 24 24"><path d="M8.5 4.2c3-1.6 7.4-1 9.6 1.6 2.3 2.7 2.4 7.3.4 10.6-2 3.3-6 4.7-9.4 3.5-3.4-1.2-5.6-4.6-5.3-8.1.2-3.2 1.9-6.1 4.7-7.6z"/><path d="M9 9.2h.01M14.5 8h.01M15.6 13.4h.01M10.2 14.6h.01"/></symbol>
+  </svg>
+
+  <header class="top">
+    <div class="wrap">
+      <div class="titlebar page">
+        <a class="btn icon" href="{{ url_for('index', path=folder) }}" title="Back to {{ folder_name }}" aria-label="Back to {{ folder_name }}"><svg class="i"><use href="#i-back"/></svg></a>
+        <h1>{{ name }}</h1>
+        {% if dev %}<span class="chip dev" title="Test copy: no password">Dev</span>{% endif %}
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p class="summary">{{ folder or 'Home' }} · {{ size_h }} · <time datetime="{{ mtime_iso }}">{{ mtime_text }}</time></p>
+    {% if cut %}<p class="cut-note">This file is long: only its first {{ cut_h }} are shown.</p>{% endif %}
+    <article class="doc{% if not markdown %} plain{% endif %}">
+      {% if markdown %}{{ body }}{% else %}<pre>{{ text }}</pre>{% endif %}
+    </article>
+    {% include "_savings.html" %}
+  </main>
+</body>
+</html>
