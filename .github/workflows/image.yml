@@ -1,7 +1,7 @@
 name: Build image
 
-# Builds the Docker image on every push to main and publishes it as
-# ghcr.io/stlxiii/potato:latest, which Unraid checks for updates.
+# Builds the Docker image on every push to main, runs the tests inside it, and only if they pass
+# publishes it as ghcr.io/stlxiii/potato:latest, which Unraid checks for updates.
 on:
   push:
     branches: [main]
@@ -33,7 +33,26 @@ jobs:
             type=raw,value=latest
             type=sha
 
-      - uses: docker/build-push-action@v6
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: potato:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # In the image itself, so the tests use the same ffmpeg as a real install, and as Unraid's
+      # nobody:users like a real install (as root, the read-only folder tests couldn't work).
+      - name: Test
+        run: |
+          docker run --rm -u 99:100 -e HOME=/tmp -v "$PWD:/src:ro" -w /src --entrypoint sh potato:test -c \
+            'pip install -q --no-cache-dir --target /tmp/pkgs "$(grep "^pytest==" requirements-dev.txt)" &&
+             PYTHONPATH=/tmp/pkgs python -m pytest -q -p no:cacheprovider'
+
+      - name: Publish
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64

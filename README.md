@@ -146,6 +146,10 @@ least 5% smaller (you can change this), it takes the original's place. The origi
 then you can restore it from the trash button at the top. While a video is being shrunk, the
 original stays where it is and can still be played.
 
+Videos that are already lean are skipped before anything is copied: under 1.5 Mb/s for 1080p
+(Options → Skip lean videos), scaled for other sizes, so 6 Mb/s for 4K. They'd take hours to
+encode and hardly get smaller.
+
 Which preset?
 
 - **x265** plays on nearly every TV, phone, tablet and media player from the last several years.
@@ -204,6 +208,7 @@ container. A variable always wins, and the option then appears greyed out.
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
 | Default preset | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
 | Minimum saving: keep the original unless the new file is at least this much smaller (you can change it for one job) | `POTATO_SHRINK_MIN_SAVING` | `5` % |
+| Skip lean videos: leave a video alone when its video bitrate is under this for 1080p (scaled for other sizes; 0 tries every video) | `POTATO_SHRINK_LEAN_MBPS` | `1.5` Mb/s |
 | Hardware encoding: `auto` uses a graphics chip when there is one, `off` always uses the processor | `POTATO_SHRINK_HARDWARE` | `auto` |
 | Videos at a time: shrink several at once on a big server (1 to 8) | `POTATO_SHRINK_JOBS` | `1` |
 | Processors: which CPU threads shrinking may use, numbered as in Unraid's CPU pinning (`0-3`, `2,3,6,7`) | `POTATO_SHRINK_CPUS` | all |
@@ -276,7 +281,8 @@ Other variables:
 
 ## Development
 
-Every push to `main` builds `ghcr.io/stlxiii/potato:latest` with GitHub Actions. To try local
+Every push to `main` builds the image with GitHub Actions, runs the tests inside it, and only if
+they pass publishes it as `ghcr.io/stlxiii/potato:latest`. To try local
 changes, build the image with `docker build -t potato .` and run `potato` instead of the
 published name.
 
@@ -311,7 +317,9 @@ python3 -m venv .venv
 ```
 
 The tests cover the code that replaces and deletes files: shrinking, the swap with the original,
-recovering after a restart, the trash, and `check_delete_isolation.py`.
+recovering after a restart, the trash, renaming, and `check_delete_isolation.py`. Also the lean
+skip, showing `.md` and `.txt` files, and naming subtitles like their video. The first tests came
+from [klppl/potatoes](https://github.com/klppl/potatoes), a fork of potato.
 
 ## License
 

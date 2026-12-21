@@ -1,0 +1,213 @@
+"""The web app's side of renaming, viewing .md and .txt files, and naming a subtitle like its video.
+Requests go through Flask's test client, signed in as the dev copy is (POTATO_DEV)."""
+import os
+import threading
+import time
+
+import pytest
+
+os.environ["POTATO_DEV"] = "1"  # read when app is imported: no password, as on potato-dev
+
+import app  # noqa: E402
+import db  # noqa: E402
+import worker  # noqa: E402
+
+XHR = {"X-Requested-With": "XMLHttpRequest"}
+
+
+@pytest.fixture
+def web(potato, monkeypatch):
+    monkeypatch.setattr(app, "ROOT", potato.root)
+    # The test folders aren't mounted volumes, which can_write asks for: count any writable folder.
+    monkeypatch.setattr(app, "can_write", lambda d: not app.read_only() and os.access(d, os.W_OK))
+    db.connect().close()  # made before any thread opens it: switching a new file to WAL needs it alone
+    potato.client = app.app.test_client()
+    return potato
+
+
+def put(potato, rel: str, data) -> None:
+    path = potato.root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data if isinstance(data, bytes) else data.encode())
+
+
+def view(web, rel: str):
+    return web.client.get("/view", query_string={"path": rel})
+
+
+# ---- Viewing ----------------------------------------------------------------------------
+
+def test_markdown_is_formatted_and_html_in_it_is_only_text(web):
+    put(web, "Notes/a.md", "# Title\n\n<script>alert(1)</script>\n<form action=\"/delete\" method=\"post\"></form>\n\n"
+        "[web](https://example.com) [other](b.txt) [video](film.mkv) [away](../../etc/x.txt) [js](javascript:alert(1))\n\n"
+        "![a picture](https://example.com/x.png)\n")
+    put(web, "Notes/b.txt", "hello")
+    page = view(web, "Notes/a.md")
+    html = page.get_data(as_text=True)
+    assert page.status_code == 200
+    assert "<h1>Title</h1>" in html
+    assert "<script>alert" not in html and "&lt;script&gt;" in html
+    assert "<form action=\"/delete\"" not in html
+    assert '<a href="https://example.com" target="_blank" rel="noopener noreferrer">' in html
+    assert 'href="/view?path=Notes/b.txt"' in html
+    assert "film.mkv" not in html and "etc/x.txt" not in html and 'href="javascript' not in html
+    assert '<span class="img-alt">Picture: a picture</span>' in html and "<img" not in html
+    assert "script-src 'nonce-" in page.headers["Content-Security-Policy"]
+
+
+def test_text_is_shown_as_it_is(web):
+    put(web, "a.txt", "<b>not bold</b>\nline 2")
+    html = view(web, "a.txt").get_data(as_text=True)
+    assert "<pre>&lt;b&gt;not bold&lt;/b&gt;\nline 2</pre>" in html
+
+
+def test_older_windows_text_and_utf16_are_read(web):
+    put(web, "cafe.txt", "café".encode("cp1252"))
+    put(web, "wide.txt", "\ufeffwide text".encode("utf-16-le"))
+    assert "café" in view(web, "cafe.txt").get_data(as_text=True)
+    assert "wide text" in view(web, "wide.txt").get_data(as_text=True)
+
+
+def test_long_file_shows_only_its_start(web, monkeypatch):
+    monkeypatch.setattr(app, "VIEW_MAX", 10)
+    put(web, "long.txt", "a" + "é" * 20)  # two bytes each: the cut at 10 bytes falls inside one
+    html = view(web, "long.txt").get_data(as_text=True)
+    assert "<pre>a" + "é" * 4 + "</pre>" in html and "only its first" in html
+
+
+@pytest.mark.parametrize("rel", ["film.mkv", "Folder", "binary.txt", "missing.txt", "../outside/secret.txt",
+                                 "link.txt", "fake.txt/"])
+def test_other_files_are_not_shown(web, rel):
+    put(web, "film.mkv", b"\x1a\x45\xdf\xa3")
+    put(web, "binary.txt", b"bin\x00ary")
+    (web.root / "Folder").mkdir()
+    (web.outside / "secret.txt").write_text("secret")
+    (web.root / "link.txt").symlink_to(web.outside / "secret.txt")
+    page = view(web, rel)
+    assert page.status_code == 302
+    assert b"secret" not in page.get_data()
+
+
+def test_text_rows_open_the_viewer(web):
+    put(web, "Notes/a.md", "x")
+    put(web, "Notes/film.mkv", b"x")
+    html = web.client.get("/", query_string={"path": "Notes"}).get_data(as_text=True)
+    assert 'href="/view?path=Notes/a.md"' in html
+    assert "/view?path=Notes/film.mkv" not in html
+
+
+# ---- Renaming ---------------------------------------------------------------------------
+
+def ask_rename(web, rel: str, name: str, run_worker: bool = True):
+    """POST /rename, with the worker's rename loop answering it in the background."""
+    done = threading.Event()
+
+    def one_rename():
+        while not done.is_set():
+            job = worker.claim_rename()
+            if job:
+                worker.run_rename(job)
+                return
+            time.sleep(0.02)
+
+    thread = threading.Thread(target=one_rename, daemon=True)
+    if run_worker:
+        thread.start()
+    try:
+        return web.client.post("/rename", data={"path": rel, "name": name}, headers=XHR)
+    finally:
+        done.set()
+        if run_worker:
+            thread.join(5)
+
+
+def test_rename_is_done_by_the_worker_and_answered(web):
+    put(web, "Movies/a.srt", b"subs")
+    answer = ask_rename(web, "Movies/a.srt", "  Film (2020).en.srt  ")
+    assert answer.status_code == 200 and answer.json["ok"], answer.json
+    assert (web.root / "Movies/Film (2020).en.srt").read_bytes() == b"subs"
+
+
+@pytest.mark.parametrize("name, message", [("", "Type a name"), ("a/b", "“/”"), ("..", "“..”"), ("x\ty", "control"),
+                                           ("é" * 128, "too long"), ("b.txt", "already something called"),
+                                           ("a.txt", "already its name")])
+def test_bad_names_are_refused_before_the_worker_is_asked(web, name, message):
+    put(web, "a.txt", b"a")
+    put(web, "b.txt", b"b")
+    answer = ask_rename(web, "a.txt", name, run_worker=False)
+    assert answer.status_code == 400 and message in answer.json["error"]
+    assert db.job(1) is None  # nothing queued
+    assert (web.root / "a.txt").read_bytes() == b"a"
+
+
+def test_rename_refused_in_read_only_mode_and_for_the_trash(web):
+    put(web, "a.txt", b"a")
+    put(web, "Show/e1.mkv", b"e")
+    db.write_settings({"read_only": "1"})
+    assert ask_rename(web, "a.txt", "b.txt", run_worker=False).status_code == 409
+    db.write_settings({"read_only": "0"})
+    st = (web.root / "Show").stat()
+    db.mark("Show", True, st.st_size, int(st.st_mtime), 3600)
+    answer = ask_rename(web, "Show/e1.mkv", "e2.mkv", run_worker=False)
+    assert answer.status_code == 400 and "trash" in answer.json["error"]
+
+
+def test_rename_unanswered_by_the_worker_is_dropped(web, monkeypatch):
+    monkeypatch.setattr(app, "RENAME_WAIT", 0.3)
+    put(web, "a.txt", b"a")
+    answer = ask_rename(web, "a.txt", "b.txt", run_worker=False)
+    assert answer.status_code == 503
+    assert worker.claim_rename() is None  # not done later behind the user's back
+    assert (web.root / "a.txt").is_file()
+
+
+def test_request_from_another_site_is_refused(web):
+    put(web, "a.txt", b"a")
+    answer = web.client.post("/rename", data={"path": "a.txt", "name": "b.txt"}, headers={"Origin": "http://evil.example"})
+    assert answer.status_code == 403
+
+
+# ---- Naming a subtitle like its video ---------------------------------------------------
+
+@pytest.mark.parametrize("sub, expected", [
+    ("English.srt", "Film (2020).en.srt"), ("2_English.srt", "Film (2020).en.srt"), ("en.srt", "Film (2020).en.srt"),
+    ("Film.2020.eng.forced.srt", "Film (2020).eng.forced.srt"), ("x.pt-BR.srt", "Film (2020).pt-BR.srt"),
+    ("x.fr.sdh.ass", "Film (2020).fr.sdh.ass"), ("Film.2020.1080p.WEB-DL.srt", "Film (2020).srt"),
+    ("Show.S01E01.WEB.DL.srt", "Film (2020).srt"), ("x.Français.srt", "Film (2020).fr.srt"), ("subs.vtt", "Film (2020).vtt"),
+])
+def test_suggested_subtitle_names(sub, expected):
+    items = [{"name": "Film (2020).mkv", "is_dir": False, "hidden": False, "deleted": False, "kind": "video", "removable": True},
+             {"name": sub, "is_dir": False, "hidden": False, "deleted": False, "kind": "text", "removable": True}]
+    app.subtitle_names(items)
+    assert items[1]["match_name"] == expected
+
+
+def folder_page(web, rel):
+    return web.client.get("/", query_string={"path": rel}).get_data(as_text=True)
+
+
+def test_offered_with_one_video_and_one_subtitle_whatever_else_is_there(web):
+    for name in ("Film (2020).mkv", "English.srt", "poster.jpg", "fanart.jpg", "movie.nfo", ".hidden.srt"):
+        put(web, f"Film/{name}", b"x")
+    (web.root / "Film/Extras").mkdir()
+    put(web, "Film/Extras/other.srt", b"x")
+    assert 'data-match="Film (2020).en.srt"' in folder_page(web, "Film")
+
+
+def test_not_offered_with_two_subtitles_or_two_videos_or_a_matching_name(web):
+    for name in ("Film.mkv", "English.srt", "French.srt"):
+        put(web, f"Two subs/{name}", b"x")
+    for name in ("Part 1.mkv", "Part 2.mkv", "English.srt"):
+        put(web, f"Two videos/{name}", b"x")
+    for name in ("Film.mkv", "Film.srt"):
+        put(web, f"Matching/{name}", b"x")
+    for folder in ("Two subs", "Two videos", "Matching"):
+        assert "data-match=" not in folder_page(web, folder), folder
+
+
+def test_a_subtitle_in_the_trash_does_not_count(web):
+    for name in ("Film.mkv", "English.srt", "Old.srt"):
+        put(web, f"Film/{name}", b"x")
+    st = (web.root / "Film/Old.srt").stat()
+    db.mark("Film/Old.srt", False, st.st_size, int(st.st_mtime), 3600)
+    assert 'data-match="Film.en.srt"' in folder_page(web, "Film")
