@@ -124,6 +124,61 @@ def viewable(path: Path) -> bool:
     return path.suffix.lower() in VIEWABLE
 
 
+# Subtitles Plex picks up when they're named like the video: "Movie (2020).en.forced.srt".
+SUBTITLE_EXTS = {".srt", ".ass", ".ssa", ".vtt", ".smi", ".sub"}
+SUBTITLE_FLAGS = {"forced", "sdh", "cc", "hi", "default"}
+LANGUAGE_CODES = {
+    "en", "eng", "fr", "fre", "fra", "es", "spa", "de", "ger", "deu", "it", "ita", "pt", "por", "nl", "dut", "nld",
+    "sv", "swe", "no", "nor", "nb", "nob", "nn", "da", "dan", "fi", "fin", "is", "ice", "isl", "pl", "pol", "cs", "cze",
+    "ces", "sk", "slo", "slk", "hu", "hun", "ro", "rum", "ron", "bg", "bul", "hr", "hrv", "sr", "srp", "sl", "slv",
+    "ru", "rus", "uk", "ukr", "el", "gre", "ell", "tr", "tur", "ar", "ara", "he", "heb", "fa", "per", "fas", "hi", "hin",
+    "bn", "ben", "ta", "tam", "te", "tel", "th", "tha", "vi", "vie", "id", "ind", "ms", "may", "msa", "tl", "fil",
+    "zh", "chi", "zho", "ja", "jpn", "ko", "kor", "ca", "cat", "eu", "baq", "eus", "gl", "glg", "et", "est", "lv", "lav",
+    "lt", "lit", "und",
+}
+LANGUAGE_NAMES = {
+    "english": "en", "french": "fr", "francais": "fr", "français": "fr", "spanish": "es", "espanol": "es",
+    "español": "es", "german": "de", "deutsch": "de", "italian": "it", "portuguese": "pt", "dutch": "nl",
+    "swedish": "sv", "norwegian": "no", "danish": "da", "finnish": "fi", "polish": "pl", "czech": "cs",
+    "hungarian": "hu", "romanian": "ro", "russian": "ru", "ukrainian": "uk", "greek": "el", "turkish": "tr",
+    "arabic": "ar", "hebrew": "he", "hindi": "hi", "thai": "th", "vietnamese": "vi", "indonesian": "id",
+    "chinese": "zh", "japanese": "ja", "korean": "ko",
+}
+
+
+def subtitle_tags(stem: str) -> list[str]:
+    """The language and flags at the end of a subtitle's name, to keep when it's renamed:
+    "Movie.en.forced" → ["en", "forced"], "English" → ["en"]."""
+    parts, tags = stem.split("."), []
+    while len(parts) > 1 and len(tags) < 3:
+        part = parts[-1]
+        base = part.split("-")[0].lower()
+        if not (part.lower() in SUBTITLE_FLAGS or (base in LANGUAGE_CODES and re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z]{2})?", part))):
+            break
+        tags.insert(0, parts.pop())
+    if not any(t.split("-")[0].lower() in LANGUAGE_CODES for t in tags):
+        if len(parts) == 1 and parts[0].lower() in LANGUAGE_CODES:  # "en.srt"
+            return [parts[0]] + tags
+        words = re.findall(r"[^\W\d_]+", parts[-1])
+        if words and words[-1].lower() in LANGUAGE_NAMES:
+            tags.insert(0, LANGUAGE_NAMES[words[-1].lower()])
+    return tags
+
+
+def subtitle_names(items: list[dict]) -> None:
+    """When a folder holds one video and one subtitle (leaving out hidden items and the trash), offer
+    to name the subtitle like the video, which is how Plex finds it. Sets "match_name" on the subtitle."""
+    shown = [i for i in items if not i["is_dir"] and not i["hidden"] and not i["deleted"]]
+    videos = [i for i in shown if i["kind"] == "video"]
+    subs = [i for i in shown if posixpath.splitext(i["name"])[1].lower() in SUBTITLE_EXTS]
+    if len(videos) != 1 or len(subs) != 1 or not subs[0]["removable"]:
+        return
+    stem, ext = posixpath.splitext(subs[0]["name"])
+    name = posixpath.splitext(videos[0]["name"])[0] + "".join("." + t for t in subtitle_tags(stem)) + ext
+    if name != subs[0]["name"] and len(name.encode()) <= 255:
+        subs[0]["match_name"], subs[0]["match_video"] = name, videos[0]["name"]
+
+
 def kind_of(path: Path) -> str:
     suffix = path.suffix.lower()
     for kind, suffixes in KINDS.items():
@@ -509,6 +564,7 @@ def index():
                 "mtime_text": modified.strftime("%b %d, %Y %H:%M"),
             })
         items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
+        subtitle_names(items)
         shrinks = db.shrinks_view(1)
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                skip_home=skip_home is not None,

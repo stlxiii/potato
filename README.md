@@ -226,6 +226,9 @@ Other variables:
 - **Rename** changes a name within its folder. It never replaces another item: if the name is
   taken, potato says so. Something being copied, moved or shrunk can be renamed once that's done;
   videos waiting in the potato queue follow the new name.
+- **Name like the video:** in a folder with one video and one subtitle file (posters and other
+  files don't count), the subtitle's ⋯ menu offers to rename it after the video, so Plex finds it. A language or flag in its name is kept
+  (`English.srt` becomes `Movie (2020).en.srt`), and you see the new name before it's changed.
 - **`.txt` and `.md` files** open when you tap them: text as it is, Markdown formatted. Potato
   doesn't offer other files for opening or download. Links in a Markdown file to other `.md` or
   `.txt` files on the server open those; pictures show their description instead, and HTML in the

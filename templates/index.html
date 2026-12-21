@@ -112,7 +112,7 @@
           data-kind="{{ item.kind }}" data-size="{{ item.size }}" data-size-h="{{ item.size_h }}" data-mtime="{{ item.mtime }}"
           data-hidden="{{ 1 if item.hidden else 0 }}" data-deleted="{{ 1 if item.deleted else 0 }}" data-own-mark="{{ 1 if item.own_mark else 0 }}"
           data-removable="{{ 1 if item.removable else 0 }}" data-shrinkable="{{ 1 if item.shrinkable else 0 }}" data-mounted="{{ item.mounted }}"
-          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"{% if item.viewable %} data-view="{{ url_for('view', path=item.rel) }}"{% endif %}>
+          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"{% if item.viewable %} data-view="{{ url_for('view', path=item.rel) }}"{% endif %}{% if item.match_name %} data-match="{{ item.match_name }}" data-match-video="{{ item.match_video }}"{% endif %}>
         {% if item.is_dir %}
         <a class="row-main" href="{{ url_for('index', path=item.rel) }}">
         {% elif item.viewable %}
@@ -159,6 +159,7 @@
       </div>
       <div class="stack">
         <a class="btn" id="sheet-view" href="#"><svg class="i"><use href="#i-view"/></svg>View</a>
+        <button class="btn" type="button" id="sheet-match"><svg class="i"><use href="#i-video"/></svg>Name like the video…</button>
         <button class="btn" type="button" id="sheet-rename"><svg class="i"><use href="#i-rename"/></svg>Rename…</button>
         <button class="btn" type="button" id="sheet-copy"><svg class="i"><use href="#i-copy"/></svg>Copy to…</button>
         <button class="btn" type="button" id="sheet-move"><svg class="i"><use href="#i-move"/></svg>Move to…</button>
@@ -493,6 +494,7 @@
       $('#sheet-view').hidden = !row.dataset.view;
       if (row.dataset.view) $('#sheet-view').href = row.dataset.view;
       $('#sheet-delete').hidden = $('#sheet-rename').hidden = deleted || READ_ONLY;
+      $('#sheet-match').hidden = deleted || READ_ONLY || !row.dataset.match;
       $('#sheet-copy').hidden = deleted || READ_ONLY; $('#sheet-move').hidden = deleted || READ_ONLY;
       $('#sheet-potato').hidden = deleted || READ_ONLY || !(dir || row.dataset.kind === 'video');
       $('#sheet-restore').hidden = !own;
@@ -517,31 +519,35 @@
     $('#sheet-potato').addEventListener('click', () => { sheet.close(); openPotato([current]); });
     $('#sheet-restore').addEventListener('click', () => { sheet.close(); restore(current); });
     $('#sheet-rename').addEventListener('click', () => { sheet.close(); openRename(current); });
+    $('#sheet-match').addEventListener('click', () => { sheet.close(); openRename(current, current.dataset.match); });
 
     // Rename: the worker does it while the request waits, then the folder reloads.
     const renameDlg = $('#rename'), renameForm = $('#rename-form'), renameErr = $('#rename-error'), renameGo = $('#rename-go');
     const renameField = renameForm.elements.name;
     let renameRow = null;
     const extOf = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i).toLowerCase() : ''; };
+    let renameHint = '';
     const renameCheck = () => {
       // A file whose type changes may stop opening in the apps that use it: say so.
       const row = renameRow, before = extOf(row.dataset.name), after = extOf(renameField.value.trim());
       const note = $('#rename-note');
-      note.hidden = row.dataset.dir === '1' || before === after;
-      note.textContent = after ? `The file type changes from “${before || 'none'}” to “${after}”.` : `The name no longer ends in “${before}”.`;
+      const matching = renameHint && renameField.value.trim() === row.dataset.match;
+      note.hidden = !matching && (row.dataset.dir === '1' || before === after);
+      note.textContent = matching ? renameHint : after ? `The file type changes from “${before || 'none'}” to “${after}”.` : `The name no longer ends in “${before}”.`;
     };
-    const openRename = (row) => {
+    const openRename = (row, suggested) => {
       renameRow = row;
       const name = row.dataset.name, dir = row.dataset.dir === '1';
       $('#rename-title').textContent = `Rename “${name}”`;
-      renameField.value = name;
+      renameField.value = suggested || name;
+      renameHint = suggested ? `Named like “${row.dataset.matchVideo}”, so Plex finds it.` : '';
       renameErr.hidden = true; renameGo.disabled = false;
       renameCheck();
       renameDlg.showModal();
       renameField.focus();
-      // The name without its extension is selected, ready to type over.
-      const ext = dir ? '' : extOf(name);
-      renameField.setSelectionRange(0, name.length - ext.length);
+      // The name without its extension is selected, ready to type over (not a suggested one: it's ready).
+      if (suggested) renameField.setSelectionRange(renameField.value.length, renameField.value.length);
+      else renameField.setSelectionRange(0, name.length - (dir ? '' : extOf(name)).length);
     };
     renameField.addEventListener('input', () => { renameErr.hidden = true; renameCheck(); });
     renameForm.addEventListener('submit', async (e) => {
