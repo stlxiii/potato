@@ -1,37 +1,30 @@
 name: Build image
 
-# Builds the Docker image on every push to main, runs the tests inside it, and only if they pass
-# publishes it as ghcr.io/stlxiii/potato:latest, which Unraid checks for updates.
+# Every push to a branch, and every pull request to main (from forks too), builds the Docker
+# image and runs the tests inside it. Only main publishes it, as ghcr.io/stlxiii/potato:latest,
+# which Unraid checks for updates, and only if the tests pass. Main only takes changes through a
+# pull request whose "Build and test" check passed (a rule in the repository's settings).
 on:
   push:
+    branches: ['**']
+  pull_request:
     branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
+  packages: write   # used only on main; pull requests from forks get a read-only token anyway
 
 jobs:
   build:
+    name: Build and test
     runs-on: ubuntu-latest
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/potato
-          tags: |
-            type=raw,value=latest
-            type=sha
 
       - name: Build
         uses: docker/build-push-action@v6
@@ -51,7 +44,24 @@ jobs:
             'pip install -q --no-cache-dir --target /tmp/pkgs "$(grep "^pytest==" requirements-dev.txt)" &&
              PYTHONPATH=/tmp/pkgs python -m pytest -q -p no:cacheprovider'
 
+      - if: env.PUBLISH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - if: env.PUBLISH == 'true'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/potato
+          tags: |
+            type=raw,value=latest
+            type=sha
+
       - name: Publish
+        if: env.PUBLISH == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
