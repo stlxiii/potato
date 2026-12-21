@@ -281,8 +281,10 @@ Other variables:
 
 ## Development
 
-Every push to `main` builds the image with GitHub Actions, runs the tests inside it, and only if
-they pass publishes it as `ghcr.io/stlxiii/potato:latest`. To try local
+Changes reach `main` through pull requests. GitHub Actions builds the image and runs the tests
+inside it for every branch and pull request (from forks too), and `main` only takes a pull request
+whose **Build and test** check passed. Only `main` publishes the image, as
+`ghcr.io/stlxiii/potato:latest`. To try local
 changes, build the image with `docker build -t potato .` and run `potato` instead of the
 published name.
 
