@@ -153,6 +153,9 @@ def become_user() -> None:
 
 
 become_user()
+# Made (and switched to WAL) here, alone: on a new install the log writer, the worker and the web app
+# would otherwise all create it at once, and SQLite refuses all but one of them.
+db.connect().close()
 threading.Thread(target=writer, daemon=True).start()
 say("starting potato" + (" (dev copy: no password)" if os.environ.get("POTATO_DEV") == "1" else ""))
 say(f"running as uid {os.getuid()}, gid {os.getgid()}, umask {os.umask(os.umask(0)):03o}")
