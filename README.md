@@ -277,6 +277,10 @@ Other variables:
 - potato uses plain HTTP. Don't open its port to the internet: from outside, use a VPN, or a reverse
   proxy with HTTPS that passes on the `Host` or `X-Forwarded-Host` header. Behind a proxy, potato
   sees every visitor as one address, so ten wrong passwords stop all new sign-ins for 15 minutes.
+- Over plain HTTP, the password and the sign-in cookie travel unencrypted, so use it only on your
+  home network. When a page comes over HTTPS (or through a proxy that sends
+  `X-Forwarded-Proto: https`), the cookie is marked Secure and the browser never sends it over
+  plain HTTP again. Set the proxy to send plain HTTP visitors to HTTPS too.
 - Signing out ends that device's sign-in for good. Changing the password signs every device out.
 
 ## Development

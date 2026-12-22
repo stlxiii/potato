@@ -16,7 +16,8 @@ from itertools import islice
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from flask import Flask, Request, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Request, flash, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
+from flask.sessions import SecureCookieSessionInterface
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import escapeHtml
 from markupsafe import Markup
@@ -94,6 +95,27 @@ app.config.update(
     MAX_FORM_MEMORY_SIZE=2 * 1024 * 1024,
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
 )
+
+
+def over_https() -> bool:
+    """Whether this page came over HTTPS: directly, or through a proxy that says so (NginxProxyManager
+    and others send X-Forwarded-Proto). A visitor can fake the header, but only to make their own
+    cookie stricter."""
+    proto = request.headers.get("X-Forwarded-Proto", "")
+    return request.is_secure or "https" in {p.strip().lower() for p in proto.split(",")}
+
+
+class SessionCookie(SecureCookieSessionInterface):
+    """Marks the sign-in cookie Secure when the page came over HTTPS, so the browser never sends it
+    back over plain HTTP. Not over plain HTTP itself: browsers refuse a Secure cookie there, and
+    http://your-server:8383 would never stay signed in."""
+
+    def get_cookie_secure(self, app) -> bool:
+        return has_request_context() and over_https()
+
+
+app.session_interface = SessionCookie()
+
 PASSWORD = os.environ.get("POTATO_PASSWORD", "")
 # What a sign-in cookie holds: it only counts for the password it was made with, so changing or
 # removing the password signs every device out.

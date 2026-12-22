@@ -211,3 +211,52 @@ def test_a_subtitle_in_the_trash_does_not_count(web):
     st = (web.root / "Film/Old.srt").stat()
     db.mark("Film/Old.srt", False, st.st_size, int(st.st_mtime), 3600)
     assert 'data-match="Film.en.srt"' in folder_page(web, "Film")
+
+
+# ---- Sign-in cookie ---------------------------------------------------------------------
+
+@pytest.fixture
+def password(web, monkeypatch):
+    """potato with a password, as the real one runs, instead of the dev copy's open door."""
+    monkeypatch.setattr(app, "DEV", False)
+    monkeypatch.setattr(app, "PASSWORD", "pw")
+    monkeypatch.setattr(app, "SIGN_IN", app.hmac.new(app.app.secret_key.encode(), b"pw", "sha256").hexdigest())
+    return web
+
+
+def sign_in(web, **request):
+    page = web.client.post("/login", data={"password": "pw"}, **request)
+    assert page.status_code == 302, page.get_data(as_text=True)
+    cookies = page.headers.getlist("Set-Cookie")
+    assert len(cookies) == 1 and cookies[0].startswith("potato_dev_session=")
+    return cookies[0]
+
+
+@pytest.mark.parametrize("request_kw", [
+    {},                                                        # http://your-server:8383
+    {"headers": {"X-Forwarded-Proto": "http"}},                # a proxy's plain HTTP port
+])
+def test_cookie_over_plain_http_is_not_secure_and_sign_in_works(password, request_kw):
+    cookie = sign_in(password, **request_kw)
+    assert "Secure" not in cookie and "HttpOnly" in cookie and "SameSite=Lax" in cookie
+    assert password.client.get("/", **request_kw).status_code == 200
+
+
+@pytest.mark.parametrize("request_kw", [
+    {"base_url": "https://localhost"},                         # HTTPS straight to potato
+    {"headers": {"X-Forwarded-Proto": "https"}},               # HTTPS through a proxy
+    {"headers": {"X-Forwarded-Proto": "https, http"}},         # through two proxies
+])
+def test_cookie_over_https_is_secure_and_sign_in_works(password, request_kw):
+    cookie = sign_in(password, **request_kw)
+    assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Lax" in cookie
+    assert password.client.get("/", **request_kw).status_code == 200
+
+
+def test_signing_out_over_https_clears_the_secure_cookie(password):
+    https = {"headers": {"X-Forwarded-Proto": "https"}}
+    sign_in(password, **https)
+    page = password.client.post("/logout", **https)
+    cookie = page.headers.get("Set-Cookie", "")
+    assert page.status_code == 302 and "Expires=Thu, 01 Jan 1970" in cookie and "Secure" in cookie
+    assert password.client.get("/", **https).status_code == 302  # back to the sign-in page
