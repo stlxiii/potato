@@ -204,6 +204,7 @@ container. A variable always wins, and the option then appears greyed out.
 | Delete after: how long deleted items wait in the trash | `POTATO_DELETE_DELAY_HOURS` | `8` hours |
 | Read-only mode: no uploads, new folders, copies, moves or deletes, and shrinking pauses. Restore still works. | `POTATO_READ_ONLY` (`1` or `0`) | off |
 | Show sizes: sizes in the file list and sorting by Largest, the same as the ruler button | `POTATO_SHOW_SIZES` (`1` or `0`) | off |
+| Sort by size with sizes: turning sizes on sorts by Largest, turning them off sorts by name (on the device that does it) | `POTATO_SIZES_SORT` (`1` or `0`) | on |
 | Stay signed in for | `POTATO_SESSION_DAYS` | `30` days |
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
 | Default preset | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |

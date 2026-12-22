@@ -594,6 +594,7 @@ def index():
                                writable=writable, trash_count=len(marks),
                                read_only=read_only(), options=options, sizes_ready=sizes is not None,
                                show_sizes=show_sizes, sizes_locked=size_option["source"] == "env",
+                               sizes_sort=settings.get("sizes_sort"),
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
                                presets=presets_view(), cpu_count=len(settings.AVAILABLE_CPUS),
                                hw_status=hardware.describe(hardware.load()),

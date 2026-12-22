@@ -75,6 +75,9 @@ OPTIONS = [
            "Sizes in the file list, and sorting by Largest. potato reads every folder to add them up, "
            "which takes a while on a big library and can wake sleeping disks. The ruler button at "
            "the top does the same."),
+    Option("sizes_sort", "POTATO_SIZES_SORT", "switch", True, "Sort by size with sizes",
+           "Turning sizes on sorts the list by Largest, and turning them off sorts it by name. "
+           "Only on the device that turns them on or off."),
     Option("session_days", "POTATO_SESSION_DAYS", "number", 30, "Stay signed in for",
            "How long a sign-in lasts on each device.", "days", 1, 365, 1),
     Option("history_days", "POTATO_HISTORY_DAYS", "number", 30, "Keep history for",
