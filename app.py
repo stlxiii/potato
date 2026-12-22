@@ -90,6 +90,7 @@ app.config.update(
     SESSION_COOKIE_NAME="potato_dev_session" if DEV else "potato_session",  # other apps on the same host must not share the cookie
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=True,
     MAX_CONTENT_LENGTH=2 * 1024 * 1024,   # everything but /upload, which checks the free space instead
     MAX_FORM_MEMORY_SIZE=2 * 1024 * 1024,
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),

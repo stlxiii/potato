@@ -274,9 +274,11 @@ Other variables:
 
 - There's one password, and anyone who has it can change everything in the folders you map. Map only
   the folders potato needs.
-- potato uses plain HTTP. Don't open its port to the internet: from outside, use a VPN, or a reverse
-  proxy with HTTPS that passes on the `Host` or `X-Forwarded-Host` header. Behind a proxy, potato
-  sees every visitor as one address, so ten wrong passwords stop all new sign-ins for 15 minutes.
+- potato emits Secure, HttpOnly, SameSite=Lax session cookies and does not accept sign-in credentials
+  over plain HTTP. Run it behind HTTPS, such as a VPN or reverse proxy that terminates TLS and passes
+  on the `Host` or `X-Forwarded-Host` header. Direct HTTP access will not establish a usable session.
+  Behind a proxy, potato sees every visitor as one address, so ten wrong passwords stop all new
+  sign-ins for 15 minutes.
 - Signing out ends that device's sign-in for good. Changing the password signs every device out.
 
 ## Development

@@ -35,6 +35,17 @@ def view(web, rel: str):
     return web.client.get("/view", query_string={"path": rel})
 
 
+def test_session_cookies_are_secure(web):
+    assert app.app.config["SESSION_COOKIE_SECURE"] is True
+    assert app.app.config["SESSION_COOKIE_HTTPONLY"] is True
+    assert app.app.config["SESSION_COOKIE_SAMESITE"] == "Lax"
+    response = web.client.post("/logout")
+    set_cookie = response.headers["Set-Cookie"]
+    assert "Secure" in set_cookie
+    assert "HttpOnly" in set_cookie
+    assert "SameSite=Lax" in set_cookie
+
+
 # ---- Viewing ----------------------------------------------------------------------------
 
 def test_markdown_is_formatted_and_html_in_it_is_only_text(web):
