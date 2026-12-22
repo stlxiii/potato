@@ -31,6 +31,7 @@
     <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
     <symbol id="i-log" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
     <symbol id="i-size" viewBox="0 0 24 24"><rect x="2.5" y="7.5" width="19" height="9" rx="2"/><path d="M6.5 7.5v4M10.2 7.5v3M13.8 7.5v3M17.5 7.5v4"/></symbol>
+    <symbol id="i-detect" viewBox="0 0 24 24"><path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5M4 12h16"/></symbol>
     <symbol id="i-select" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
@@ -60,6 +61,7 @@
         <form id="upload-form" hidden><input id="file-input" type="file" hidden></form>
         {% endif %}
         <button class="btn icon toggle" type="button" id="sizes-btn" title="{% if sizes_locked %}Sizes (set in the container settings){% else %}{{ 'Hide sizes' if show_sizes else 'Show sizes' }}{% endif %}" aria-label="Show sizes" aria-pressed="{{ 'true' if show_sizes else 'false' }}"{% if sizes_locked %} disabled{% endif %}><svg class="i"><use href="#i-size"/></svg></button>
+        <button class="btn icon toggle" type="button" id="detect-btn" title="{% if detect_locked %}Detect mode (set in the container settings){% else %}{{ 'Turn off detect mode' if detect_on else 'Detect mode: look for things to fix' }}{% endif %}" aria-label="Detect mode" aria-pressed="{{ 'true' if detect_on else 'false' }}"{% if detect_locked %} disabled{% endif %}><svg class="i"><use href="#i-detect"/></svg></button>
         <a class="btn icon" href="{{ url_for('log_page') }}" title="Log" aria-label="Log"><svg class="i"><use href="#i-log"/></svg></a>
         <button class="btn icon" type="button" id="queue-btn" title="Potato queue" aria-label="Potato queue"{% if not potato_listed %} disabled{% endif %}><svg class="i"><use href="#i-potato"/></svg></button>
         <button class="btn icon trash-btn" type="button" id="trash-btn" title="Scheduled for deletion" aria-label="Scheduled for deletion"><svg class="i"><use href="#i-trash"/></svg><span class="count" id="trash-count"{% if not trash_count %} hidden{% endif %}>{{ trash_count }}</span></button>
@@ -108,11 +110,11 @@
     <p class="summary" id="summary"></p>
     <ul class="list{% if not show_sizes %} no-sizes{% endif %}" id="list">
       {% for item in items %}
-      <li class="row" data-name="{{ item.name }}" data-rel="{{ item.rel }}" data-dir="{{ 1 if item.is_dir else 0 }}"
+      <li class="row{% if item.flags %} flag{% elif item.flag_inside %} flag-inside{% endif %}" data-name="{{ item.name }}" data-rel="{{ item.rel }}" data-dir="{{ 1 if item.is_dir else 0 }}"
           data-kind="{{ item.kind }}" data-size="{{ item.size }}" data-size-h="{{ item.size_h }}" data-mtime="{{ item.mtime }}"
           data-hidden="{{ 1 if item.hidden else 0 }}" data-deleted="{{ 1 if item.deleted else 0 }}" data-own-mark="{{ 1 if item.own_mark else 0 }}"
           data-removable="{{ 1 if item.removable else 0 }}" data-shrinkable="{{ 1 if item.shrinkable else 0 }}" data-mounted="{{ item.mounted }}"
-          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"{% if item.viewable %} data-view="{{ url_for('view', path=item.rel) }}"{% endif %}{% if item.match_name %} data-match="{{ item.match_name }}" data-match-video="{{ item.match_video }}"{% endif %}>
+          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"{% if item.flags %} data-flags="{{ item.flags | join('\n') }}"{% endif %}{% if item.viewable %} data-view="{{ url_for('view', path=item.rel) }}"{% endif %}{% if item.match_name %} data-match="{{ item.match_name }}" data-match-video="{{ item.match_video }}"{% endif %}>
         {% if item.is_dir %}
         <a class="row-main" href="{{ url_for('index', path=item.rel) }}">
         {% elif item.viewable %}
@@ -157,6 +159,7 @@
         <span class="ficon" id="sheet-icon"><svg class="i"><use href="#i-file"/></svg></span>
         <div style="min-width:0"><h2 id="sheet-name"></h2><p id="sheet-meta"></p></div>
       </div>
+      <ul class="flags" id="sheet-flags" hidden></ul>
       <div class="stack">
         <a class="btn" id="sheet-view" href="#"><svg class="i"><use href="#i-view"/></svg>View</a>
         <button class="btn" type="button" id="sheet-match"><svg class="i"><use href="#i-video"/></svg>Name like the video…</button>
@@ -273,8 +276,8 @@
   <dialog id="options" tabindex="-1">
     <form class="dlg" id="options-form" novalidate>
       <h2>Options</h2>
-      {% for section, title in [('general', ''), ('potato', 'Potato')] %}
-      {% if title %}<h3 class="opt-section"><svg class="i"><use href="#i-potato"/></svg>{{ title }}</h3>{% endif %}
+      {% for section, title in [('general', ''), ('detect', 'Detect'), ('potato', 'Potato')] %}
+      {% if title %}<h3 class="opt-section s-{{ section }}"><svg class="i"><use href="#i-{{ section }}"/></svg>{{ title }}</h3>{% endif %}
       {% for entry in options if entry.option.section == section %}{% set o = entry.option %}{% set locked = entry.source == 'env' %}
       <div class="opt{% if locked %} locked{% endif %}">
         {% if o.kind == 'switch' %}
@@ -519,6 +522,10 @@
       const note = $('#sheet-note');
       note.hidden = !why;
       note.textContent = why;
+      const flags = $('#sheet-flags'), found = row.dataset.flags ? row.dataset.flags.split('\n') : [];
+      if (!found.length && row.classList.contains('flag-inside')) found.push('Something inside this folder needs fixing: open it to see what.');
+      flags.replaceChildren(...found.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
+      flags.hidden = !found.length;
       showSpecs(row);
       sheet.showModal(); sheet.focus();
     };
@@ -1148,6 +1155,43 @@
       const r = await post({{ url_for('save_options') | tojson }}, { show_sizes: SHOW_SIZES ? '0' : '1' });
       if (r && r.ok) { if (SIZES_SORT) sortForSizes(!SHOW_SIZES); location.reload(); } else btn.disabled = false;
     });
+
+    // Detect mode: the button is the same switch as in Options. While it's on, the page asks what
+    // detect.py has found so far, and items that need fixing turn yellow (folders lighter yellow
+    // when the problem is somewhere inside them).
+    const DETECT_ON = {{ detect_on | tojson }}, DETECT_CHECKS = {{ detect_checks | tojson }};
+    $('#detect-btn').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      const r = await post({{ url_for('save_options') | tojson }}, { detect: DETECT_ON ? '0' : '1' });
+      if (!r || !r.ok) { btn.disabled = false; return; }
+      if (!DETECT_ON && !DETECT_CHECKS) {
+        try { sessionStorage.setItem('potato.toasts', JSON.stringify([['Detect mode is on. Pick what to look for in Options, under Detect.', '']])); } catch {}
+      }
+      location.reload();
+    });
+    const showFlags = (flags, inside) => {
+      const deeper = new Set(inside);
+      rows.forEach((r) => {
+        const found = flags[r.dataset.rel];
+        r.classList.toggle('flag', !!found);
+        r.classList.toggle('flag-inside', !found && deeper.has(r.dataset.rel));
+        if (found) r.dataset.flags = found.join('\n'); else delete r.dataset.flags;
+      });
+    };
+    const watchDetect = async () => {
+      if (!document.hidden) {
+        try {
+          const res = await fetch({{ url_for('detect_state') | tojson }} + '?path=' + encodeURIComponent(CURRENT), { headers: XHR });
+          if (res.status === 401) return;
+          const d = await res.json();
+          if (d.ok && !d.on) return;  // turned off meanwhile, on another device
+          if (d.ok) showFlags(d.flags, d.inside);
+        } catch {}
+      }
+      setTimeout(watchDetect, 5000);
+    };
+    if (DETECT_ON && DETECT_CHECKS) setTimeout(watchDetect, 2000);
 
     // Presets (Options → Potato): built-in ones can only be duplicated; your own can be edited and
     // removed. Changes are saved at once, apart from the default preset, which Save keeps.

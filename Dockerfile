@@ -22,7 +22,7 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py db.py settings.py volumes.py media.py presets.py hardware.py worker.py run.py check_delete_isolation.py ./
+COPY app.py db.py settings.py volumes.py media.py presets.py hardware.py worker.py detect.py run.py check_delete_isolation.py ./
 COPY templates templates
 COPY static static
 
