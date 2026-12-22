@@ -148,6 +148,9 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .progress .bar { height: 6px; border-radius: 3px; background: var(--surface-2); margin-top: 8px; overflow: hidden; }
 .progress .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .progress small { color: var(--muted); }
+/* Room under the list for the progress cards (--cards is set by the page), so the last items can
+   scroll above them instead of staying hidden behind. */
+main.wrap { padding-bottom: var(--cards, 0px); }
 
 .drop { position: fixed; inset: 0; z-index: 40; display: none; place-items: center; background: color-mix(in srgb, var(--accent) 18%, transparent);
   border: 3px dashed var(--accent); font-size: 1.25rem; font-weight: 600; }
@@ -277,7 +280,7 @@ body.selecting .row { cursor: pointer; }
 body.selecting .row.is-deleted { opacity: .45; }
 .row.selected { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
 .row.selected .pick { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-body.selecting main { padding-bottom: 150px; }
+body.selecting main { padding-bottom: calc(150px + var(--cards, 0px)); }
 body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: color-mix(in srgb, var(--surface) 94%, transparent);
   -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px);
@@ -296,7 +299,7 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 @media (min-width: 760px) {
   .selbar .wrap { grid-template-columns: 1fr auto; align-items: center; }
   .selacts .btn { flex: none; min-width: 120px; }
-  body.selecting main { padding-bottom: 100px; }
+  body.selecting main { padding-bottom: calc(100px + var(--cards, 0px)); }
   body.selecting .toasts { bottom: calc(96px + env(safe-area-inset-bottom)); }
 }
 
