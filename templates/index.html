@@ -416,6 +416,15 @@
     const toasts = $('#toasts');
     const dismiss = (t, ms) => setTimeout(() => { t.classList.add('hide'); setTimeout(() => t.remove(), 400); }, ms);
     toasts.querySelectorAll('.toast').forEach((t) => dismiss(t, t.classList.contains('error') ? 6000 : 3500));
+    // Progress cards stay until their work is done: make room for them under the list, so
+    // scrolling to the bottom brings the last items above them.
+    const fitCards = () => {
+      const cards = [...toasts.querySelectorAll('.toast.progress')];
+      const top = Math.min(...cards.map((c) => c.getBoundingClientRect().top));
+      const room = cards.length ? Math.ceil(toasts.getBoundingClientRect().bottom - top) + 24 : 0;
+      document.body.style.setProperty('--cards', room + 'px');
+    };
+    new ResizeObserver(fitCards).observe(toasts);
     const toast = (msg, cls = '') => { const t = document.createElement('div'); t.className = 'toast ' + cls; t.textContent = msg; toasts.append(t); dismiss(t, 5000); };
 
     // Dialog helpers. Tapping the dimmed backdrop closes a dialog.
