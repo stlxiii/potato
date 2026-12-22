@@ -588,6 +588,10 @@
     // What's listed: search text, plus the Filters switches for hidden and deleted items
     // (both off by default, remembered on this device). Folders always sort first.
     const SHOW_SIZES = {{ show_sizes | tojson }};
+    // Turning sizes on or off (ruler button or Options) also picks the sort, if Options says so:
+    // Largest with sizes, name without. The sort chosen before isn't kept.
+    const SIZES_SORT = {{ sizes_sort | tojson }};
+    const sortForSizes = (on) => { try { localStorage.setItem('potato.sort', on ? 'size' : 'name'); } catch {} };
     const search = $('#search'), sort = $('#sort'), emptyBox = $('#empty');
     const showHidden = $('#show-hidden'), showDeleted = $('#show-deleted');
     try {
@@ -1129,6 +1133,8 @@
       if (!r) return;
       if (!r.ok) { optErr.textContent = r.error || 'Couldn’t save the options.'; optErr.hidden = false; return; }
       optDlg.close();
+      if (fields.show_sizes !== undefined && (fields.show_sizes === '1') !== SHOW_SIZES
+          && (fields.sizes_sort !== undefined ? fields.sizes_sort === '1' : SIZES_SORT)) sortForSizes(fields.show_sizes === '1');
       if (r.changed) {
         try { sessionStorage.setItem('potato.toasts', JSON.stringify([['Options saved.', 'success']])); } catch {}
         location.reload();
@@ -1140,7 +1146,7 @@
       const btn = e.currentTarget;
       btn.disabled = true;
       const r = await post({{ url_for('save_options') | tojson }}, { show_sizes: SHOW_SIZES ? '0' : '1' });
-      if (r && r.ok) location.reload(); else btn.disabled = false;
+      if (r && r.ok) { if (SIZES_SORT) sortForSizes(!SHOW_SIZES); location.reload(); } else btn.disabled = false;
     });
 
     // Presets (Options → Potato): built-in ones can only be duplicated; your own can be edited and
