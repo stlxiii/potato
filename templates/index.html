@@ -1277,6 +1277,21 @@
     addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; document.body.classList.remove('dragging'); } });
     addEventListener('dragover', (e) => e.preventDefault());
     addEventListener('drop', (e) => { e.preventDefault(); depth = 0; document.body.classList.remove('dragging'); upload([...(e.dataTransfer?.files || [])]); });
+
+    // Coming back to the same folder soon after leaving it (deleting, restoring and renaming
+    // reload it) keeps the place in the list instead of starting at the top. Other folders
+    // still open at their top.
+    const PLACE = 'potato.place';
+    addEventListener('pagehide', () => {
+      try { sessionStorage.setItem(PLACE, JSON.stringify({ path: CURRENT, y: scrollY, t: Date.now() })); } catch {}
+    });
+    try {
+      const place = JSON.parse(sessionStorage.getItem(PLACE) || 'null');
+      sessionStorage.removeItem(PLACE);
+      if (place && place.path === CURRENT && Date.now() - place.t < 2 * 60 * 1000) {
+        requestAnimationFrame(() => scrollTo(0, place.y));
+      }
+    } catch {}
   })();
   </script>
 </body>
