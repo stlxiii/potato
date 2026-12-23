@@ -98,6 +98,15 @@ CREATE TABLE IF NOT EXISTS findings (
     PRIMARY KEY (rel, check_id)
 );
 CREATE INDEX IF NOT EXISTS findings_folder ON findings (folder);
+-- Your own checks for detect mode (Options → Detect): see detect.CUSTOM_KINDS.
+CREATE TABLE IF NOT EXISTS custom_checks (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,              -- files, folders, missing or misnamed
+    pattern TEXT NOT NULL,           -- name patterns separated by commas, like *.nfo, *.txt
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+);
 -- The folder last opened in potato while detect mode was on: detect.py looks there first.
 CREATE TABLE IF NOT EXISTS detect_focus (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -515,3 +524,30 @@ def detect_count(checks: list[str]) -> int:
     with connect() as conn:
         return conn.execute(f"SELECT COUNT(DISTINCT rel) FROM findings WHERE check_id IN ({','.join('?' * len(checks))})",
                             checks).fetchone()[0]
+
+
+def custom_checks() -> list[sqlite3.Row]:
+    with connect() as conn:
+        return conn.execute("SELECT * FROM custom_checks ORDER BY id").fetchall()
+
+
+def save_custom_check(check_id: int | None, name: str, kind: str, pattern: str, enabled: bool) -> int | None:
+    """Add a check (check_id None) or change one; its id, or None when there's no such check."""
+    with connect() as conn:
+        if check_id is None:
+            return conn.execute("INSERT INTO custom_checks (name, kind, pattern, enabled, created_at) VALUES (?, ?, ?, ?, ?)",
+                                (name, kind, pattern, int(enabled), int(time.time()))).lastrowid
+        changed = conn.execute("UPDATE custom_checks SET name = ?, kind = ?, pattern = ?, enabled = ? WHERE id = ?",
+                               (name, kind, pattern, int(enabled), check_id)).rowcount
+        return check_id if changed else None
+
+
+def set_custom_check(check_id: int, enabled: bool) -> bool:
+    with connect() as conn:
+        return conn.execute("UPDATE custom_checks SET enabled = ? WHERE id = ?", (int(enabled), check_id)).rowcount > 0
+
+
+def delete_custom_check(check_id: int) -> bool:
+    with connect() as conn:
+        conn.execute("DELETE FROM findings WHERE check_id = ?", (f"custom-{check_id}",))
+        return conn.execute("DELETE FROM custom_checks WHERE id = ?", (check_id,)).rowcount > 0

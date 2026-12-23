@@ -150,6 +150,10 @@ Videos that are already lean are skipped before anything is copied: under 1.5 Mb
 (Options → Skip lean videos), scaled for other sizes, so 6 Mb/s for 4K. They'd take hours to
 encode and hardly get smaller.
 
+To shrink only at night, turn on Options → Potato → **Only at set times** and pick the hours
+(23:00 to 07:00 at first, in the server's time zone). Videos you queue wait for the start time; one
+that's being shrunk when the time is up finishes first.
+
 Which preset?
 
 - **x265** plays on nearly every TV, phone, tablet and media player from the last several years.
@@ -196,18 +200,19 @@ Restart potato after adding a chip.
 
 ## Options
 
-Tap the gear button at the top right. Each option can also be fixed with a variable on the
-container. A variable always wins, and the option then appears greyed out.
+Tap the gear button at the top right. Options has three tabs: General, Detect and Potato. Each
+option can also be fixed with a variable on the container. A variable always wins, and the option
+then appears greyed out.
 
 | Option | Variable | Default |
 | --- | --- | --- |
 | Delete after: how long deleted items wait in the trash | `POTATO_DELETE_DELAY_HOURS` | `8` hours |
 | Read-only mode: no uploads, new folders, copies, moves or deletes, and shrinking pauses. Restore still works. | `POTATO_READ_ONLY` (`1` or `0`) | off |
-| Show sizes: sizes in the file list and sorting by Largest, the same as the ruler button | `POTATO_SHOW_SIZES` (`1` or `0`) | off |
+| Show sizes: sizes in the file list and sorting by Largest, the same as the scale button | `POTATO_SHOW_SIZES` (`1` or `0`) | off |
 | Sort by size with sizes: turning sizes on sorts by Largest, turning them off sorts by name (on the device that does it) | `POTATO_SIZES_SORT` (`1` or `0`) | on |
 | Stay signed in for | `POTATO_SESSION_DAYS` | `30` days |
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
-| Detect mode: look through the folders for the problems turned on below, the same as the magnifier button | `POTATO_DETECT` (`1` or `0`) | off |
+| Detect mode: look through the folders for the problems turned on below, the same as the eye button | `POTATO_DETECT` (`1` or `0`) | off |
 | Subtitles without a video: a subtitle whose name matches no video in its folder | `POTATO_DETECT_SUBTITLES` (`1` or `0`) | off |
 | Partial downloads: files whose name ends in `.part` | `POTATO_DETECT_PARTIAL` (`1` or `0`) | off |
 | Default preset | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
@@ -217,6 +222,8 @@ container. A variable always wins, and the option then appears greyed out.
 | Videos at a time: shrink several at once on a big server (1 to 8) | `POTATO_SHRINK_JOBS` | `1` |
 | Processors: which CPU threads shrinking may use, numbered as in Unraid's CPU pinning (`0-3`, `2,3,6,7`) | `POTATO_SHRINK_CPUS` | all |
 | Priority: `lowest`, `low` or `normal` | `POTATO_SHRINK_PRIORITY` | `lowest` |
+| Only at set times: potato starts videos only between From and Until | `POTATO_SHRINK_SCHEDULE` (`1` or `0`) | off |
+| From, Until: in the server's time zone; Until is the next day when it's earlier | `POTATO_SHRINK_FROM`, `POTATO_SHRINK_UNTIL` (like `23:00`) | `23:00`, `07:00` |
 
 A variable with a value potato can't use is ignored, with a warning on the Log page.
 
@@ -238,9 +245,9 @@ Other variables:
 - **Name like the video:** in a folder with one video and one subtitle file (posters and other
   files don't count), the subtitle's ⋯ menu offers to rename it after the video, so Plex finds it. A language or flag in its name is kept
   (`English.srt` becomes `Movie (2020).en.srt`), and you see the new name before it's changed.
-- **`.txt` and `.md` files** open when you tap them: text as it is, Markdown formatted. Potato
-  doesn't offer other files for opening or download. Links in a Markdown file to other `.md` or
-  `.txt` files on the server open those; pictures show their description instead, and HTML in the
+- **`.txt`, `.md` and subtitle files** (`.srt`, `.ass`, `.ssa`, `.vtt`, `.smi`, `.sub`) open when you
+  tap them: text and subtitles as they are, Markdown formatted. Potato doesn't offer other files for
+  opening or download. Links in a Markdown file to other files potato can show open those; pictures show their description instead, and HTML in the
   file is shown as text, never run.
 - **Delete** puts an item in the trash (the trash button at the top right). It's really deleted
   after the delay set in Options, and until then you can restore it. **Delete now** skips the wait.
@@ -253,18 +260,24 @@ Other variables:
 - If the main page would show nothing but one mounted folder, potato opens that folder instead.
 - **Upload** and **New folder** appear in folders potato can write to. An upload waits in the work
   folder until it's complete, and is refused if there isn't enough room for it.
-- **The ruler button** at the top right turns sizes on and off for the whole app. They're off at
+- **The scale button** at the top right turns sizes on and off for the whole app. They're off at
   first, because adding up folders on a big library takes a while and can wake sleeping disks. With
   sizes on, every file and folder shows its size, and you can sort by **Largest** once potato has
   counted the folders in the background.
-- **The magnifier button** next to it turns on **detect mode**: a slow look through the folders, at the
+- **The eye button** next to it turns on **detect mode**: a slow look through the folders, at the
   lowest priority, for things that need fixing. Pick what to look for in Options, under Detect (all
   off at first): subtitles that no video in their folder is named like (so Plex won't pair them),
   and partial downloads (names ending in `.part`). Items with a problem turn yellow, and their sheet
   says what's wrong; a folder with a problem somewhere inside turns lighter yellow, so you can
   follow it down. The folder on screen is looked at first. Detect mode only reads, never changes
   anything, but it does read every folder, which can wake sleeping disks.
-- **Filters** shows hidden files and items in the trash.
+
+  You can add your own checks there too, with name patterns (`*` for anything, `?` for one
+  character, commas between several): files named like `*.nfo`, folders named like `Sample`,
+  folders with a video but no file named like `poster.*`, or folders with a video not named like
+  `* (????)` (no year at the end).
+- **Filters** shows hidden files and items in the trash, and with detect mode on can show only the
+  things to fix.
 - **Log** shows everything potato did: deletes, shrinks, copies, sign-ins and errors.
 
 ## How potato keeps your files safe
@@ -336,7 +349,7 @@ python3 -m venv .venv
 
 The tests cover the code that replaces and deletes files: shrinking, the swap with the original,
 recovering after a restart, the trash, renaming, and `check_delete_isolation.py`. Also the lean
-skip, showing `.md` and `.txt` files, and naming subtitles like their video. The first tests came
+skip, showing `.md`, `.txt` and subtitle files, and naming subtitles like their video. The first tests came
 from [klppl/potatoes](https://github.com/klppl/potatoes), a fork of potato.
 
 ## License

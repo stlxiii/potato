@@ -10,6 +10,7 @@ whose change time is the same as last time isn't listed again (its subfolders ar
 later passes cost little. Unraid's shares don't always update a folder's time when a file lands on
 another disk, so the first pass after a start, and one a day after that, lists every folder anyway.
 """
+import fnmatch
 import json
 import os
 import re
@@ -38,7 +39,10 @@ LOOK_EVERY = 0.5           # how often a pass checks for a newly opened page or 
 PARTIAL = re.compile(r"\.part$", re.I)
 
 
-def subtitles_without_video(files: list[str], dirs: list[str]) -> dict[str, str]:
+# A check looks at one folder at a time: find(files, subfolders, the folder's own name) gives the
+# names in it that need fixing, with "" standing for the folder itself.
+
+def subtitles_without_video(files: list[str], dirs: list[str], name: str = "") -> dict[str, str]:
     """Subtitles no video in the folder is named like, as Plex pairs them: Movie.en.forced.srt
     goes with Movie.mkv."""
     videos = [os.path.splitext(f)[0].lower() for f in files if os.path.splitext(f)[1].lower() in media.VIDEO_EXTS]
@@ -53,7 +57,7 @@ def subtitles_without_video(files: list[str], dirs: list[str]) -> dict[str, str]
     return found
 
 
-def partial_files(files: list[str], dirs: list[str]) -> dict[str, str]:
+def partial_files(files: list[str], dirs: list[str], name: str = "") -> dict[str, str]:
     """Files whose name ends in .part (movie.mkv.part), left by an unfinished download. Not
     episodes called "Part 1" (Show.S01E01.Part.1.mkv) or archive volumes (movie.part01.rar)."""
     return {name: "" for name in files if PARTIAL.search(name)}
@@ -61,9 +65,11 @@ def partial_files(files: list[str], dirs: list[str]) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Check:
-    option: str                                               # its switch in Options
-    find: Callable[[list[str], list[str]], dict[str, str]]    # (files, folders) → {name: detail}
-    message: str                                              # shown in the item's sheet
+    option: str                                                    # its switch in Options ("" for your own)
+    find: Callable[[list[str], list[str], str], dict[str, str]]    # see above
+    message: str                                                   # shown in the item's sheet
+    key: str = ""                                                  # what it looks for, for your own checks
+    name: str = ""                                                 # your name for it
 
 
 CHECKS = {
@@ -75,11 +81,68 @@ CHECKS = {
 }
 
 
-def enabled() -> list[str]:
-    """The checks to run, in a fixed order; none while detect mode is off."""
+# Your own checks (Options → Detect): names matched against patterns, where * stands for anything
+# and ? for one character, without regard to case. Several patterns are separated by commas.
+CUSTOM_KINDS = {
+    "files": "Files named like",
+    "folders": "Folders named like",
+    "missing": "Folders with a video, without a file named like",
+    "misnamed": "Folders with a video, not named like",
+}
+
+
+def patterns(text: str) -> list[str]:
+    return [p.strip().casefold() for p in text.split(",") if p.strip()]
+
+
+def matches(name: str, pats: list[str]) -> bool:
+    name = name.casefold()
+    return any(fnmatch.fnmatchcase(name, p) for p in pats)
+
+
+def custom_check(row) -> Check:
+    """One of your checks (a row of the custom_checks table) as a check the scanner can run."""
+    kind, pats, label = row["kind"], patterns(row["pattern"]), row["pattern"].strip()
+
+    def has_video(files: list[str]) -> bool:
+        return any(os.path.splitext(f)[1].lower() in media.VIDEO_EXTS for f in files)
+
+    def find(files: list[str], dirs: list[str], name: str) -> dict[str, str]:
+        if kind == "files":
+            return {f: "" for f in files if matches(f, pats)}
+        if kind == "folders":
+            return {d: "" for d in dirs if matches(d, pats)}
+        if kind == "missing":
+            return {"": ""} if has_video(files) and not any(matches(f, pats) for f in files) else {}
+        return {"": ""} if has_video(files) and name and not matches(name, pats) else {}
+
+    message = {
+        "files": f"Named like “{label}”",
+        "folders": f"Named like “{label}”",
+        "missing": f"No file named like “{label}” next to the video",
+        "misnamed": f"The name isn’t like “{label}”",
+    }[kind] + f" (your check “{row['name']}”)."
+    return Check("", find, message, f"{kind}:{label}", row["name"])
+
+
+def active() -> dict[str, Check]:
+    """The checks to run, by id, in a fixed order; none while detect mode is off."""
     if not settings.get("detect"):
-        return []
-    return sorted(cid for cid, check in CHECKS.items() if settings.get(check.option))
+        return {}
+    found = {cid: check for cid, check in sorted(CHECKS.items()) if settings.get(check.option)}
+    for row in db.custom_checks():
+        if row["enabled"]:
+            found[f"custom-{row['id']}"] = custom_check(row)
+    return found
+
+
+def enabled() -> list[str]:
+    return list(active())
+
+
+def signature(checks: dict[str, Check]) -> str:
+    """What the checks look for: when it changes, every folder is listed again."""
+    return ",".join(f"{cid}={check.key}" if check.key else cid for cid, check in checks.items())
 
 
 def log(message: str) -> None:
@@ -110,11 +173,11 @@ def list_folder(path: Path) -> tuple[list[str], list[str]] | None:
     return files, dirs
 
 
-def visit(rel: str, checks: list[str], relist: bool) -> tuple[list[str], bool]:
+def visit(rel: str, checks: dict[str, Check], relist: bool) -> tuple[list[str], bool]:
     """Look at one folder: run the checks on it unless it's unchanged since last time. Returns its
     subfolders and whether it was listed."""
     path = ROOT / rel if rel else ROOT
-    sig = ",".join(checks)
+    sig = signature(checks)
     try:
         st = os.stat(path, follow_symlinks=False)
     except OSError:
@@ -130,8 +193,10 @@ def visit(rel: str, checks: list[str], relist: bool) -> tuple[list[str], bool]:
         db.detect_forget(rel)
         return [], True
     files, dirs = listing
-    found = [(child(rel, name), cid, detail)
-             for cid in checks for name, detail in CHECKS[cid].find(files, dirs).items()]
+    own_name = path.name if rel else ""
+    found = [(child(rel, name) if name else rel, cid, detail)
+             for cid, check in checks.items() for name, detail in check.find(files, dirs, own_name).items()
+             if name or rel]  # Home itself is never flagged
     gone = set(json.loads(known["dirs"])) - set(dirs) if known else set()
     db.detect_save(rel, st.st_mtime_ns, sig, dirs, found, [child(rel, g) for g in gone])
     return [child(rel, d) for d in dirs], True
@@ -141,7 +206,7 @@ class Interrupted(Exception):
     pass
 
 
-def walk(queue: deque, checks: list[str], relist: bool, interrupted: Callable[[], bool],
+def walk(queue: deque, checks: dict[str, Check], relist: bool, interrupted: Callable[[], bool],
          fast: int = 0, limit: int | None = None, start: str | None = None, counter: dict | None = None) -> int:
     """Go through the folders in queue and everything inside them, breadth first, taking folders
     off the queue as it goes (so a stopped pass can carry on later). The start folder is always
@@ -180,25 +245,27 @@ def main() -> None:
     lower_priority()
     handled = 0.0             # when the last opened page we looked at was opened
     background = None         # folders left in the current background pass
-    bg_checks, bg_relist, bg_started, bg_count = [], False, 0.0, {"looked": 0}
+    bg_relist, bg_started, bg_count = False, 0.0, {"looked": 0}
     last_pass = last_relist = None
-    was_on = False
+    last_sig = ""
     while True:
         try:
-            checks = enabled()
+            checks = active()
+            sig = signature(checks)
             if not checks:
-                if was_on:
+                if last_sig:
                     log("stopped: detect mode or every check was turned off")
-                was_on, background = False, None
+                last_sig, background = "", None
                 time.sleep(2)
                 continue
-            if not was_on:
-                log("looking for: " + ", ".join(settings.BY_KEY[CHECKS[c].option].label.lower() for c in checks))
-                was_on, last_pass = True, None
+            if sig != last_sig:  # turned on, or the checks changed: start a pass over
+                log("looking for: " + ", ".join(
+                    f"“{c.name}”" if c.name else settings.BY_KEY[c.option].label.lower() for c in checks.values()))
+                last_sig, last_pass, background = sig, None, None
 
             def interrupted() -> bool:
                 focus = db.detect_focus()
-                return (focus is not None and focus["at"] > handled) or enabled() != checks
+                return (focus is not None and focus["at"] > handled) or signature(active()) != sig
 
             focus = db.detect_focus()
             if focus is not None and focus["at"] > handled:
@@ -208,10 +275,8 @@ def main() -> None:
                          fast=FAST_FOLDERS, limit=FOCUS_FOLDERS, start=focus["rel"])
                 continue
             now = time.monotonic()
-            if background is not None and bg_checks != checks:
-                background = None  # the checks changed: start over
             if background is None and (last_pass is None or now - last_pass > PASS_EVERY):
-                background, bg_checks, bg_started, bg_count = deque([""]), checks, now, {"looked": 0}
+                background, bg_started, bg_count = deque([""]), now, {"looked": 0}
                 bg_relist = last_relist is None or now - last_relist > RELIST_EVERY
             if background is not None:
                 walk(background, checks, bg_relist, interrupted, counter=bg_count)
@@ -220,7 +285,7 @@ def main() -> None:
                     last_relist = last_pass
                 background = None
                 log(f"looked through {bg_count['looked']} folders in {last_pass - bg_started:.0f} s: "
-                    f"{db.detect_count(checks)} items to fix")
+                    f"{db.detect_count(list(checks))} items to fix")
                 continue
             time.sleep(1)
         except Interrupted:

@@ -3,6 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="icon" href="{{ url_for('static', filename='favicon-64.png') }}" type="image/png" sizes="64x64">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
@@ -14,7 +17,7 @@
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
-    <symbol id="i-potato" viewBox="0 0 24 24"><path d="M8.5 4.2c3-1.6 7.4-1 9.6 1.6 2.3 2.7 2.4 7.3.4 10.6-2 3.3-6 4.7-9.4 3.5-3.4-1.2-5.6-4.6-5.3-8.1.2-3.2 1.9-6.1 4.7-7.6z"/><path d="M9 9.2h.01M14.5 8h.01M15.6 13.4h.01M10.2 14.6h.01"/></symbol>
+    <symbol id="i-potato" viewBox="0 0 24 24"><g transform="rotate(-24 12 12)"><ellipse cx="12" cy="12" rx="9.6" ry="6.6"/><path d="M7.4 12.6h.01M11.6 9.4h.01M16.2 11.4h.01M12.4 14.8h.01"/></g></symbol>
   </svg>
 
   <header class="top">
