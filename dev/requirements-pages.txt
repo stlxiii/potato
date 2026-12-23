@@ -1,0 +1,2 @@
+# For checking pages in potato-dev (dev/Dockerfile). Not part of the published image.
+playwright==1.66.1
