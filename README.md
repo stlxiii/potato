@@ -264,7 +264,8 @@ Other variables:
   says what's wrong; a folder with a problem somewhere inside turns lighter yellow, so you can
   follow it down. The folder on screen is looked at first. Detect mode only reads, never changes
   anything, but it does read every folder, which can wake sleeping disks.
-- **Filters** shows hidden files and items in the trash.
+- **Filters** shows hidden files and items in the trash, and with detect mode on can show only the
+  things to fix.
 - **Log** shows everything potato did: deletes, shrinks, copies, sign-ins and errors.
 
 ## How potato keeps your files safe

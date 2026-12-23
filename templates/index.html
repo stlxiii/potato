@@ -195,6 +195,8 @@
         <input type="checkbox" id="show-hidden"><i aria-hidden="true"></i></label>
       <label class="switch"><span><b>Show deleted files</b><small>Waiting for the cleanup worker. They can still be restored.</small></span>
         <input type="checkbox" id="show-deleted"><i aria-hidden="true"></i></label>
+      <label class="switch"{% if not detect_on %} hidden{% endif %}><span><b>Only things to fix</b><small>What detect mode found: items that need fixing, and folders with something inside that does.</small></span>
+        <input type="checkbox" id="only-flagged"><i aria-hidden="true"></i></label>
       <div class="row2"><button class="btn primary" type="button" data-close>Done</button></div>
     </div>
   </dialog>
@@ -600,16 +602,21 @@
     const SIZES_SORT = {{ sizes_sort | tojson }};
     const sortForSizes = (on) => { try { localStorage.setItem('potato.sort', on ? 'size' : 'name'); } catch {} };
     const search = $('#search'), sort = $('#sort'), emptyBox = $('#empty');
-    const showHidden = $('#show-hidden'), showDeleted = $('#show-deleted');
+    const DETECT_ON = {{ detect_on | tojson }}, DETECT_CHECKS = {{ detect_checks | tojson }};
+    const showHidden = $('#show-hidden'), showDeleted = $('#show-deleted'), onlyFlagged = $('#only-flagged');
     try {
       showHidden.checked = localStorage.getItem('potato.showHidden') === '1';
       showDeleted.checked = localStorage.getItem('potato.showDeleted') === '1';
+      onlyFlagged.checked = localStorage.getItem('potato.onlyFlagged') === '1';
     } catch {}
+    // Only things to fix: what detect mode flagged. It does nothing while detect mode is off.
+    const flaggedOnly = () => DETECT_ON && onlyFlagged.checked;
     const applyFilter = () => {
       const q = search.value.trim().toLowerCase();
       let dirs = 0, files = 0, bytes = 0, concealed = 0;
       rows.forEach((r) => {
-        const allowed = (showHidden.checked || r.dataset.hidden !== '1') && (showDeleted.checked || r.dataset.deleted !== '1');
+        const allowed = (showHidden.checked || r.dataset.hidden !== '1') && (showDeleted.checked || r.dataset.deleted !== '1')
+          && (!flaggedOnly() || r.classList.contains('flag') || r.classList.contains('flag-inside'));
         const visible = allowed && (!q || r.dataset.name.toLowerCase().includes(q));
         r.hidden = !visible;
         if (!allowed) concealed++;
@@ -622,16 +629,18 @@
       if (files && SHOW_SIZES) parts.push(humanSize(bytes));
       if (concealed) parts.push(`${concealed} filtered out`);
       $('#summary').textContent = parts.join(' · ');
-      $('.filter-btn .dot').hidden = !(showHidden.checked || showDeleted.checked);
+      $('.filter-btn .dot').hidden = !(showHidden.checked || showDeleted.checked || flaggedOnly());
       emptyBox.hidden = dirs + files > 0;
       $('#empty-text').textContent = q ? `Nothing here matches “${search.value}”.`
+        : concealed && flaggedOnly() ? 'Nothing to fix here, as far as detect mode has looked. Turn off “Only things to fix” in Filters to see everything.'
         : concealed ? 'Only hidden or deleted items are here. Turn them on in Filters.'
         : 'This folder is empty. Tap Upload to add files.';
     };
-    [showHidden, showDeleted].forEach((box) => box.addEventListener('change', () => {
+    [showHidden, showDeleted, onlyFlagged].forEach((box) => box.addEventListener('change', () => {
       try {
         localStorage.setItem('potato.showHidden', showHidden.checked ? '1' : '0');
         localStorage.setItem('potato.showDeleted', showDeleted.checked ? '1' : '0');
+        localStorage.setItem('potato.onlyFlagged', onlyFlagged.checked ? '1' : '0');
       } catch {}
       applyFilter();
     }));
@@ -1159,7 +1168,6 @@
     // Detect mode: the button is the same switch as in Options. While it's on, the page asks what
     // detect.py has found so far, and items that need fixing turn yellow (folders lighter yellow
     // when the problem is somewhere inside them).
-    const DETECT_ON = {{ detect_on | tojson }}, DETECT_CHECKS = {{ detect_checks | tojson }};
     $('#detect-btn').addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
@@ -1178,6 +1186,7 @@
         r.classList.toggle('flag-inside', !found && deeper.has(r.dataset.rel));
         if (found) r.dataset.flags = found.join('\n'); else delete r.dataset.flags;
       });
+      if (flaggedOnly()) applyFilter();
     };
     const watchDetect = async () => {
       if (!document.hidden) {
