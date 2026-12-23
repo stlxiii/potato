@@ -6,6 +6,7 @@ from the database each time, so the web app and the worker see a change at once.
 """
 import os
 from dataclasses import dataclass
+from datetime import datetime
 
 import db
 import presets
@@ -52,7 +53,7 @@ def parse_cpus(raw: str) -> str:
 class Option:
     key: str
     env: str
-    kind: str          # "number", "switch", "choice", "cpus" or "preset"
+    kind: str          # "number", "switch", "choice", "cpus", "preset" or "time"
     default: float | bool | str
     label: str
     help: str
@@ -61,25 +62,26 @@ class Option:
     maximum: float = 0
     step: float = 1
     choices: tuple = ()          # (value, label) pairs, for "choice"
-    section: str = "general"     # "general", "detect" or "potato": where the dialog shows it
+    section: str = "general"     # "general", "detect" or "potato": the dialog's tab
+    group: str = ""              # a heading inside the tab, shown above the first option that has it
 
 
 OPTIONS = [
     Option("delete_delay_hours", "POTATO_DELETE_DELAY_HOURS", "number", 8, "Delete after",
            "How long deleted items wait in the trash before the worker removes them. "
-           "Items already in the trash follow the new time.", "hours", 0, 720, 0.5),
+           "Items already in the trash follow the new time.", "hours", 0, 720, 0.5, group="Files"),
     Option("read_only", "POTATO_READ_ONLY", "switch", False, "Read-only mode",
            "No uploads, new folders, copies, moves or deletes. The worker pauses too; "
            "nothing in the trash is removed until you turn this off."),
     Option("show_sizes", "POTATO_SHOW_SIZES", "switch", False, "Show sizes",
            "Sizes in the file list, and sorting by Largest. potato reads every folder to add them up, "
            "which takes a while on a big library and can wake sleeping disks. The ruler button at "
-           "the top does the same."),
+           "the top does the same.", group="Sizes"),
     Option("sizes_sort", "POTATO_SIZES_SORT", "switch", True, "Sort by size with sizes",
            "Turning sizes on sorts the list by Largest, and turning them off sorts it by name. "
            "Only on the device that turns them on or off."),
     Option("session_days", "POTATO_SESSION_DAYS", "number", 30, "Stay signed in for",
-           "How long a sign-in lasts on each device.", "days", 1, 365, 1),
+           "How long a sign-in lasts on each device.", "days", 1, 365, 1, group="Sign-in and history"),
     Option("history_days", "POTATO_HISTORY_DAYS", "number", 30, "Keep history for",
            "How long the Log page and the lists of finished jobs keep their entries.", "days", 1, 365, 1),
     Option("detect", "POTATO_DETECT", "switch", False, "Detect mode",
@@ -88,11 +90,11 @@ OPTIONS = [
            "can wake sleeping disks. The magnifier button at the top does the same.", section="detect"),
     Option("detect_subtitles", "POTATO_DETECT_SUBTITLES", "switch", False, "Subtitles without a video",
            "A subtitle file whose name doesn't match any video in its folder, so Plex won't pair them. "
-           "Movie.en.srt matches Movie.mkv.", section="detect"),
+           "Movie.en.srt matches Movie.mkv.", section="detect", group="Checks"),
     Option("detect_partial", "POTATO_DETECT_PARTIAL", "switch", False, "Partial downloads",
            "Files whose name ends in .part, left by a download that didn't finish.", section="detect"),
     Option("shrink_preset", "POTATO_SHRINK_PRESET", "preset", presets.DEFAULT_ID, "Default preset",
-           "Picked first in the potato dialog. The variable takes a preset's name.", section="potato"),
+           "Picked first in the potato dialog. The variable takes a preset's name.", section="potato", group="Encoding"),
     Option("shrink_min_saving", "POTATO_SHRINK_MIN_SAVING", "number", 5, "Minimum saving",
            "Keep the original unless the new file is at least this much smaller. "
            "The potato dialog can change it for one job.", "%", 0, 90, 1, section="potato"),
@@ -107,7 +109,7 @@ OPTIONS = [
     Option("shrink_jobs", "POTATO_SHRINK_JOBS", "number", 1, "Videos at a time",
            "How many videos potato shrinks at once. More can finish sooner on a server with many "
            "cores or a graphics chip; each one needs its own room in the work folder.", "", 1, 8, 1,
-           section="potato"),
+           section="potato", group="Speed"),
     Option("shrink_cpus", "POTATO_SHRINK_CPUS", "cpus", "", "Processors",
            "Which CPUs the encoder may use, numbered as in Unraid's CPU pinning: 0-3 or 2,3,6,7. "
            f"Empty: all of them ({cpu_text(AVAILABLE_CPUS)}).", section="potato"),
@@ -115,6 +117,14 @@ OPTIONS = [
            "Lowest lets everything else on the server go first. Normal finishes sooner on a busy "
            "server. Applies from the next video.",
            choices=tuple((key, label) for key, (label, _) in PRIORITIES.items()), section="potato"),
+    Option("shrink_schedule", "POTATO_SHRINK_SCHEDULE", "switch", False, "Only at set times",
+           "Potato starts videos only between the two times below, for example at night, in the "
+           "server's time zone. A video that is being shrunk when the time is up finishes first.",
+           section="potato", group="Schedule"),
+    Option("shrink_from", "POTATO_SHRINK_FROM", "time", "23:00", "From",
+           "When potato may start videos.", section="potato"),
+    Option("shrink_until", "POTATO_SHRINK_UNTIL", "time", "07:00", "Until",
+           "When it stops starting them: the next day when it's earlier than From.", section="potato"),
 ]
 BY_KEY = {o.key: o for o in OPTIONS}
 TRUE, FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off", ""}
@@ -137,6 +147,11 @@ def parse(option: Option, raw) -> float | bool:
         raise ValueError(f"{option.label}: use " + ", ".join(values[:-1]) + " or " + values[-1])
     if option.kind == "cpus":
         return parse_cpus(raw)
+    if option.kind == "time":
+        hour, colon, minute = str(raw).strip().partition(":")
+        if colon and hour.isdigit() and minute.isdigit() and int(hour) < 24 and int(minute) < 60 and len(minute) == 2:
+            return f"{int(hour):02d}:{minute}"
+        raise ValueError(f"{option.label}: use a time like 23:00")
     if option.kind == "preset":
         found = presets.find(raw)
         if found is None:
@@ -213,6 +228,8 @@ def shown(option: Option, value) -> str:
         return dict(option.choices).get(value, value)
     if option.kind == "cpus":
         return value or "all"
+    if option.kind == "time":
+        return value
     if option.kind == "preset":
         found = presets.find(value)
         return found["name"] if found else value
@@ -229,6 +246,23 @@ def shrink_cpus() -> set[int] | None:
         first, _, last = part.partition("-")
         cpus.update(range(int(first), int(last or first) + 1))
     return cpus
+
+
+def minutes(text: str) -> int:
+    hour, _, minute = text.partition(":")
+    return int(hour) * 60 + int(minute)
+
+
+def shrink_window_open(now: datetime | None = None) -> bool:
+    """Whether potato may start a video now: always, unless "Only at set times" is on. From and
+    Until the same time means the whole day."""
+    if not get("shrink_schedule"):
+        return True
+    now = now or datetime.now()
+    start, end, t = minutes(get("shrink_from")), minutes(get("shrink_until")), now.hour * 60 + now.minute
+    if start == end:
+        return True
+    return start <= t < end if start < end else t >= start or t < end
 
 
 def shrink_nice() -> int:

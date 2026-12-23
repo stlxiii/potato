@@ -3,6 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="icon" href="{{ url_for('static', filename='favicon-64.png') }}" type="image/png" sizes="64x64">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
@@ -23,6 +26,7 @@
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-7 9 7v8a2 2 0 0 1-2 2h-4v-6H9v6H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-plus-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
@@ -37,7 +41,7 @@
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
     <symbol id="i-move" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM10 13h6M13.5 10.5 16 13l-2.5 2.5"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
-    <symbol id="i-potato" viewBox="0 0 24 24"><path d="M8.5 4.2c3-1.6 7.4-1 9.6 1.6 2.3 2.7 2.4 7.3.4 10.6-2 3.3-6 4.7-9.4 3.5-3.4-1.2-5.6-4.6-5.3-8.1.2-3.2 1.9-6.1 4.7-7.6z"/><path d="M9 9.2h.01M14.5 8h.01M15.6 13.4h.01M10.2 14.6h.01"/></symbol>
+    <symbol id="i-potato" viewBox="0 0 24 24"><g transform="rotate(-24 12 12)"><ellipse cx="12" cy="12" rx="9.6" ry="6.6"/><path d="M7.4 12.6h.01M11.6 9.4h.01M16.2 11.4h.01M12.4 14.8h.01"/></g></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
     <symbol id="i-rename" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
     <symbol id="i-view" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
@@ -275,12 +279,21 @@
     </div>
   </dialog>
 
-  <dialog id="options" tabindex="-1">
-    <form class="dlg" id="options-form" novalidate>
-      <h2>Options</h2>
-      {% for section, title in [('general', ''), ('detect', 'Detect'), ('potato', 'Potato')] %}
-      {% if title %}<h3 class="opt-section s-{{ section }}"><svg class="i"><use href="#i-{{ section }}"/></svg>{{ title }}</h3>{% endif %}
+  <dialog id="options" class="big" tabindex="-1">
+    <form class="dlg opts" id="options-form" novalidate>
+      <div class="opts-head">
+        <h2>Options</h2>
+        <div class="tabs" role="tablist">
+          {% for section, title in [('general', 'General'), ('detect', 'Detect'), ('potato', 'Potato')] %}
+          <button type="button" role="tab" class="tab s-{{ section }}" data-tab="{{ section }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{% if section != 'general' %}<svg class="i"><use href="#i-{{ section }}"/></svg>{% endif %}{{ title }}</button>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="opts-body">
+      {% for section in ['general', 'detect', 'potato'] %}
+      <section class="opt-tab" data-tab="{{ section }}" role="tabpanel"{% if not loop.first %} hidden{% endif %}>
       {% for entry in options if entry.option.section == section %}{% set o = entry.option %}{% set locked = entry.source == 'env' %}
+      {% if o.group %}<h3 class="opt-group">{{ o.group }}</h3>{% endif %}
       <div class="opt{% if locked %} locked{% endif %}">
         {% if o.kind == 'switch' %}
         <label class="switch"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
@@ -294,6 +307,9 @@
         {% elif o.kind == 'cpus' %}
         <label class="numopt wide"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
           <span class="num"><input type="text" name="{{ o.key }}" value="{{ entry.value }}" placeholder="All {{ cpu_count }}" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" class="cpus"{% if locked %} disabled{% endif %}></span></label>
+        {% elif o.kind == 'time' %}
+        <label class="numopt"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
+          <span class="num"><input type="time" name="{{ o.key }}" value="{{ entry.value }}" step="60" required class="time"{% if locked %} disabled{% endif %}></span></label>
         {% else %}
         <label class="numopt"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
           <span class="num"><input type="number" name="{{ o.key }}" value="{{ '%g' % entry.value }}" min="{{ '%g' % o.minimum }}" max="{{ '%g' % o.maximum }}" step="{{ '%g' % o.step }}" inputmode="decimal" required{% if locked %} disabled{% endif %}><em>{{ o.unit }}</em></span></label>
@@ -308,8 +324,30 @@
       </div>
       {% endif %}
       {% endfor %}
+      {% if section == 'detect' %}{% include "_custom_checks.html" %}{% endif %}
+      </section>
       {% endfor %}
-      <p class="note err" id="options-error" hidden></p>
+      </div>
+      <div class="opts-foot">
+        <p class="note err" id="options-error" hidden></p>
+        <div class="row2">
+          <button class="btn" type="button" data-close>Cancel</button>
+          <button class="btn primary" type="submit">Save</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="check-edit" tabindex="-1">
+    <form class="dlg" id="check-form" novalidate>
+      <h2 id="ce-title">Your check</h2>
+      <input type="hidden" name="id">
+      <label class="field"><span>Name</span><input type="text" name="name" maxlength="60" autocomplete="off" placeholder="Info files" required></label>
+      <label class="field"><span>Look at</span>
+        <select name="kind">{% for key, label in check_kinds.items() %}<option value="{{ key }}">{{ label }}…</option>{% endfor %}</select></label>
+      <label class="field"><span>Pattern</span><input type="text" name="pattern" maxlength="1100" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+      <p class="note" id="ce-hint"></p>
+      <p class="note err" id="ce-error" hidden></p>
       <div class="row2">
         <button class="btn" type="button" data-close>Cancel</button>
         <button class="btn primary" type="submit">Save</button>
@@ -1052,6 +1090,7 @@
       const active = data.items.filter((i) => P_ACTIVE.includes(i.status)), done = data.items.filter((i) => !P_ACTIVE.includes(i.status));
       const saved = done.filter((i) => i.status === 'done').reduce((n, i) => n + i.src_size - i.new_size, 0);
       $('#pq-sub').textContent = (data.work_problem ? data.work_problem + ' ' : '')
+        + (data.waiting_for && active.length ? `New videos start at ${data.waiting_for} (Options, Potato, Schedule). ` : '')
         + (active.length ? `${active.length} video${active.length === 1 ? '' : 's'} to go.` : 'Nothing waiting.')
         + (saved > 0 ? ` Saved ${humanSize(saved)} on the videos below.` : '');
       $('#pq-cancel').hidden = !active.length; $('#pq-clear').hidden = !done.length;
@@ -1106,7 +1145,7 @@
         const waiting = active.length - runningAll.length, also = runningAll.length - 1;
         potatoCard.querySelector('.what').textContent = running
           ? `Potato: “${running.name}”` + (also > 0 ? ` and ${also} more` : '') : 'Potato: starting…';
-        potatoCard.querySelector('.how').textContent = (running ? runText(running) : 'Waiting…') + (waiting ? ` · ${waiting} more waiting` : '');
+        potatoCard.querySelector('.how').textContent = (running ? runText(running) : data.waiting_for ? `Waiting for ${data.waiting_for}` : 'Waiting…') + (waiting ? ` · ${waiting} more waiting` : '');
         potatoCard.querySelector('.bar span').style.width = running ? (running.progress * 100).toFixed(1) + '%' : '0';
       } else if (potatoCard) {
         potatoCard.remove(); potatoCard = null;
@@ -1134,17 +1173,33 @@
     // Options: saved on the server, then the page reloads so everything follows the new values.
     // Options set by an environment variable are disabled and not sent.
     const optDlg = $('#options'), optForm = $('#options-form'), optErr = $('#options-error');
-    $('#options-btn').addEventListener('click', () => { optForm.reset(); optErr.hidden = true; optDlg.showModal(); optDlg.focus(); });
+    // Tabs: General, Detect and Potato. The last one used opens again.
+    const optTabs = [...optForm.querySelectorAll('.tab')], optPanels = [...optForm.querySelectorAll('.opt-tab')];
+    const showTab = (name) => {
+      if (!optTabs.some((t) => t.dataset.tab === name)) name = 'general';
+      optTabs.forEach((t) => t.setAttribute('aria-selected', t.dataset.tab === name ? 'true' : 'false'));
+      optPanels.forEach((p) => { p.hidden = p.dataset.tab !== name; });
+      optForm.querySelector('.opts-body').scrollTop = 0;
+      try { sessionStorage.setItem('potato.optTab', name); } catch {}
+    };
+    optTabs.forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+    $('#options-btn').addEventListener('click', () => {
+      optForm.reset(); optErr.hidden = true;
+      let tab = 'general';
+      try { tab = sessionStorage.getItem('potato.optTab') || tab; } catch {}
+      showTab(tab); optDlg.showModal(); optDlg.focus();
+    });
     optForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const bad = [...optForm.querySelectorAll('input[type=number]:enabled')].find((i) => !i.checkValidity());
+      const bad = [...optForm.querySelectorAll('input[type=number]:enabled, input[type=time]:enabled')].find((i) => !i.checkValidity());
       if (bad) {
         const label = bad.closest('.opt').querySelector('b').textContent;
-        optErr.textContent = label + ': use ' + bad.min + ' to ' + bad.max + ' ' + bad.nextElementSibling.textContent + '.';
-        optErr.hidden = false; bad.focus(); return;
+        optErr.textContent = bad.type === 'time' ? label + ': use a time like 23:00.'
+          : label + ': use ' + bad.min + ' to ' + bad.max + ' ' + bad.nextElementSibling.textContent + '.';
+        optErr.hidden = false; showTab(bad.closest('.opt-tab').dataset.tab); bad.focus(); return;
       }
       const fields = {};
-      optForm.querySelectorAll('input:enabled, select:enabled').forEach((i) => { fields[i.name] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
+      optForm.querySelectorAll('input[name]:enabled, select[name]:enabled').forEach((i) => { fields[i.name] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
       const r = await post({{ url_for('save_options') | tojson }}, fields);
       if (!r) return;
       if (!r.ok) { optErr.textContent = r.error || 'Couldn’t save the options.'; optErr.hidden = false; return; }
@@ -1288,6 +1343,69 @@
       peDlg.close(); presetsChanged(r);
       toast(f.id.value ? 'Preset saved.' : `Added “${fields.name.trim()}”.`, 'success');
     });
+
+    // Your own checks (Options → Detect): saved at once, like presets.
+    let CHECKS = {{ custom_checks | tojson }};
+    const checkList = $('#check-list'), ceDlg = $('#check-edit'), ceForm = $('#check-form'), ceErr = $('#ce-error');
+    const CHECK_HINTS = {
+      files: 'Flags files whose name matches, like *.nfo, *.exe or *sample*.',
+      folders: 'Flags folders whose name matches, like Sample, Extras or *.1080p.*',
+      missing: 'Flags folders that hold a video but no file whose name matches, like poster.*, folder.jpg',
+      misnamed: 'Flags folders that hold a video when their name doesn’t match, like * (????) for a year at the end.',
+    };
+    const checksChanged = (r) => { CHECKS = r.checks; renderChecks(); };
+    const renderChecks = () => {
+      checkList.hidden = !CHECKS.length;
+      checkList.replaceChildren(...CHECKS.map((c) => {
+        const li = document.createElement('li');
+        li.innerHTML = '<label class="switch"><span><b></b><small></small></span><input type="checkbox"><i aria-hidden="true"></i></label><div class="ta"></div>';
+        li.querySelector('b').textContent = c.name;
+        li.querySelector('small').textContent = c.kind_label + ' ' + c.pattern;
+        const box = li.querySelector('input');
+        box.checked = c.enabled;
+        box.addEventListener('change', async () => {
+          const r = await post({{ url_for('switch_check') | tojson }}, { id: c.id, enabled: box.checked ? '1' : '0' });
+          if (r && r.ok) checksChanged(r); else { box.checked = !box.checked; toast((r && r.error) || 'Couldn’t change it.', 'error'); }
+        });
+        const acts = li.querySelector('.ta');
+        const add = (label, cls, fn) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'btn ' + cls; b.textContent = label;
+          b.addEventListener('click', fn); acts.append(b);
+        };
+        add('Edit', '', () => editCheck(c));
+        add('Remove', 'danger-text', async () => {
+          if (!confirm(`Remove the check “${c.name}”?`)) return;
+          const r = await post({{ url_for('delete_check') | tojson }}, { id: c.id });
+          if (!r) return;
+          if (!r.ok) { toast(r.error || 'Couldn’t remove it.', 'error'); return; }
+          checksChanged(r); toast(`Removed “${c.name}”.`, 'success');
+        });
+        return li;
+      }));
+    };
+    const editCheck = (c) => {
+      const f = ceForm.elements;
+      f.id.value = c ? c.id : ''; f.name.value = c ? c.name : '';
+      f.kind.value = c ? c.kind : 'files'; f.pattern.value = c ? c.pattern : '';
+      $('#ce-title').textContent = c ? 'Edit your check' : 'Add a check';
+      $('#ce-hint').textContent = CHECK_HINTS[f.kind.value];
+      ceErr.hidden = true; ceDlg.showModal(); f.name.focus();
+    };
+    ceForm.elements.kind.addEventListener('change', () => { $('#ce-hint').textContent = CHECK_HINTS[ceForm.elements.kind.value]; });
+    $('#check-add').addEventListener('click', () => editCheck(null));
+    ceForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = ceForm.elements;
+      const fields = { name: f.name.value, kind: f.kind.value, pattern: f.pattern.value };
+      if (f.id.value) { fields.id = f.id.value; fields.enabled = CHECKS.find((c) => String(c.id) === f.id.value)?.enabled === false ? '0' : '1'; }
+      const r = await post({{ url_for('save_check') | tojson }}, fields);
+      if (!r) return;
+      if (!r.ok) { ceErr.textContent = r.error || 'Couldn’t save the check.'; ceErr.hidden = false; return; }
+      ceDlg.close(); checksChanged(r);
+      toast(f.id.value ? 'Check saved.' : `Added “${fields.name.trim()}”.`, 'success');
+    });
+    renderChecks();
 
     // The file list may be out of date after changes in the trash: reload it.
     trashDlg.addEventListener('close', () => { if (trashChanged) location.reload(); });

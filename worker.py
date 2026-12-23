@@ -818,10 +818,20 @@ def shrink_loop() -> None:
     """Start videos one after another, up to "Videos at a time" at once."""
     found = hardware.detect_and_save()
     log("graphics chip: " + hardware.describe(found))
+    was_open = True
     while True:
         try:
             if settings.get("read_only") or len(STARTED) >= int(settings.get("shrink_jobs")):
                 time.sleep(2)
+                continue
+            is_open = settings.shrink_window_open()
+            if is_open != was_open:
+                window = f"{settings.get('shrink_from')} to {settings.get('shrink_until')}"
+                log(f"potato: the set times began ({window}): starting videos again" if is_open
+                    else f"potato: outside the set times ({window}): new videos wait")
+                was_open = is_open
+            if not is_open:
+                time.sleep(10)
                 continue
             job = claim_shrink()
             if job is None:

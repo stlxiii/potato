@@ -150,6 +150,10 @@ Videos that are already lean are skipped before anything is copied: under 1.5 Mb
 (Options → Skip lean videos), scaled for other sizes, so 6 Mb/s for 4K. They'd take hours to
 encode and hardly get smaller.
 
+To shrink only at night, turn on Options → Potato → **Only at set times** and pick the hours
+(23:00 to 07:00 at first, in the server's time zone). Videos you queue wait for the start time; one
+that's being shrunk when the time is up finishes first.
+
 Which preset?
 
 - **x265** plays on nearly every TV, phone, tablet and media player from the last several years.
@@ -196,8 +200,9 @@ Restart potato after adding a chip.
 
 ## Options
 
-Tap the gear button at the top right. Each option can also be fixed with a variable on the
-container. A variable always wins, and the option then appears greyed out.
+Tap the gear button at the top right. Options has three tabs: General, Detect and Potato. Each
+option can also be fixed with a variable on the container. A variable always wins, and the option
+then appears greyed out.
 
 | Option | Variable | Default |
 | --- | --- | --- |
@@ -217,6 +222,8 @@ container. A variable always wins, and the option then appears greyed out.
 | Videos at a time: shrink several at once on a big server (1 to 8) | `POTATO_SHRINK_JOBS` | `1` |
 | Processors: which CPU threads shrinking may use, numbered as in Unraid's CPU pinning (`0-3`, `2,3,6,7`) | `POTATO_SHRINK_CPUS` | all |
 | Priority: `lowest`, `low` or `normal` | `POTATO_SHRINK_PRIORITY` | `lowest` |
+| Only at set times: potato starts videos only between From and Until | `POTATO_SHRINK_SCHEDULE` (`1` or `0`) | off |
+| From, Until: in the server's time zone; Until is the next day when it's earlier | `POTATO_SHRINK_FROM`, `POTATO_SHRINK_UNTIL` (like `23:00`) | `23:00`, `07:00` |
 
 A variable with a value potato can't use is ignored, with a warning on the Log page.
 
@@ -264,6 +271,11 @@ Other variables:
   says what's wrong; a folder with a problem somewhere inside turns lighter yellow, so you can
   follow it down. The folder on screen is looked at first. Detect mode only reads, never changes
   anything, but it does read every folder, which can wake sleeping disks.
+
+  You can add your own checks there too, with name patterns (`*` for anything, `?` for one
+  character, commas between several): files named like `*.nfo`, folders named like `Sample`,
+  folders with a video but no file named like `poster.*`, or folders with a video not named like
+  `* (????)` (no year at the end).
 - **Filters** shows hidden files and items in the trash, and with detect mode on can show only the
   things to fix.
 - **Log** shows everything potato did: deletes, shrinks, copies, sign-ins and errors.

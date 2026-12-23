@@ -335,9 +335,6 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 #potato-show-queue { justify-self: center; font-size: .875rem; }
 
 /* Options: the Potato section and its presets */
-.opt-section { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; padding-top: 14px; border-top: 1px solid var(--border);
-  font-size: 1rem; }
-.opt-section .i { color: var(--kc, #a16207); }
 .numopt.wide { flex-wrap: wrap; row-gap: 8px; }
 .numopt.wide > span:first-child { flex: 1 1 220px; }
 .numopt.wide select { flex: 1 1 170px; max-width: 100%; font-size: 16px; }
@@ -397,5 +394,31 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .row.flag-inside:hover { background: color-mix(in srgb, var(--flag-soft) 85%, var(--text) 4%); }
 .flags { list-style: none; margin: 0 0 12px; padding: 10px 12px; display: grid; gap: 6px; border-radius: 12px;
   background: var(--flag-bg); color: var(--flag-text); border-left: 4px solid var(--flag); font-size: .9375rem; }
-.opt-section.s-detect .i { color: var(--flag); }
 .row.flag.selected, .row.flag-inside.selected { background: color-mix(in srgb, var(--accent) 14%, var(--flag-bg)); }
+
+/* Options: a bigger window with tabs; the list scrolls between the tabs and the Save button */
+dialog.big { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 16px); overflow: hidden; }
+.dlg.opts { padding: 0; gap: 0; display: flex; flex-direction: column; height: min(86vh, 860px); }
+.opts-head { padding: 20px 20px 12px; display: grid; gap: 12px; border-bottom: 1px solid var(--border); }
+.opts-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 20px 20px; }
+.opt-tab { display: grid; gap: 10px; }
+.opts-foot { padding: 12px 20px 16px; border-top: 1px solid var(--border); display: grid; gap: 8px; }
+@media (max-width: 600px) {
+  dialog.big { width: 100vw; }
+  .dlg.opts { height: calc(100dvh - 56px - env(safe-area-inset-bottom)); }
+}
+.tabs { display: flex; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: 12px; }
+.tab { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; border: 0;
+  border-radius: 9px; background: none; color: var(--muted); font-weight: 600; cursor: pointer; }
+.tab[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / .14); }
+.tab .i { width: 18px; height: 18px; }
+.tab.s-potato .i { color: #a16207; }
+.tab.s-detect .i { color: var(--flag); }
+.opt-group { margin: 14px 0 -4px; padding-top: 14px; border-top: 1px solid var(--border); font-size: .8125rem; font-weight: 700;
+  letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.opt-tab > .opt-group:first-child { margin-top: 0; padding-top: 10px; border-top: 0; }
+.num input.time { width: 112px; text-align: center; }
+.tlist.checks li > .switch { flex: 1; min-width: 0; min-height: 44px; }
+.tlist.checks li > .switch b { font-weight: 600; }
+.opt-tab code { font-size: .875em; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); }
+#check-add { justify-self: start; }

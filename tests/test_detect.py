@@ -23,7 +23,7 @@ def scan(potato, monkeypatch):
     db.connect().close()
 
     def run() -> int:
-        return detect.walk(deque([""]), detect.enabled(), False, lambda: False)
+        return detect.walk(deque([""]), detect.active(), False, lambda: False)
 
     def found() -> set[tuple[str, str]]:
         with db.connect() as conn:
@@ -109,7 +109,7 @@ def test_fixing_a_problem_clears_it_on_the_next_look(scan):
 def test_unchanged_folders_are_not_listed_again(scan):
     library(scan)
     scan.run()
-    checks = detect.enabled()
+    checks = detect.active()
     subfolders, listed = detect.visit("Movies", checks, relist=False)
     assert not listed and sorted(subfolders) == ["Movies/Film (2020)", "Movies/Other"]
     assert detect.visit("Movies", checks, relist=True)[1]  # the daily pass lists it anyway
@@ -140,9 +140,9 @@ def test_a_pass_stops_when_a_page_is_opened_and_can_carry_on(scan, monkeypatch):
     monkeypatch.setattr(detect, "LOOK_EVERY", 0)
     queue = deque([""])
     with pytest.raises(detect.Interrupted):
-        detect.walk(queue, detect.enabled(), False, lambda: True)
+        detect.walk(queue, detect.active(), False, lambda: True)
     assert queue == deque([""])  # nothing taken off: the pass carries on from here later
-    detect.walk(queue, detect.enabled(), False, lambda: False)
+    detect.walk(queue, detect.active(), False, lambda: False)
     assert not queue and ("top.part", "partial") in scan.found()
 
 
@@ -153,7 +153,7 @@ def test_the_opened_folder_is_always_listed(scan):
     # Same change time as before, as on a share where the file sits on another disk.
     st = (scan.root / "Movies/Other").stat()
     os.utime(scan.root / "Movies/Other", ns=(st.st_atime_ns, db.detect_folder("Movies/Other")["mtime_ns"]))
-    detect.walk(deque(["Movies/Other"]), detect.enabled(), False, lambda: False, start="Movies/Other")
+    detect.walk(deque(["Movies/Other"]), detect.active(), False, lambda: False, start="Movies/Other")
     assert ("Movies/Other/y.mkv.part", "partial") in scan.found()
     assert ("Movies/Other/x.mkv.part", "partial") not in scan.found()
 
@@ -208,3 +208,73 @@ def test_nothing_is_yellow_with_detect_mode_off_or_the_check_off(web, monkeypatc
     html = web.client.get("/", query_string={"path": "Movies"}).get_data(as_text=True)
     assert "flag" not in row_class(html, "Other")
     assert web.client.get("/detect", query_string={"path": "Movies"}).get_json()["on"] is False
+
+
+# ---- Your own checks --------------------------------------------------------------------
+
+def add_check(kind: str, pattern: str, name: str = "Mine", enabled: bool = True) -> str:
+    return f"custom-{db.save_custom_check(None, name, kind, pattern, enabled)}"
+
+
+def test_your_checks_flag_files_folders_and_video_folders(scan):
+    put(scan, "Movies/Film (2020)/Film (2020).mkv", "Movies/Film (2020)/Film.NFO", "Movies/Film (2020)/poster.jpg",
+        "Movies/Bad name/Bad name.mkv", "Movies/Bad name/Sample/sample.mkv", "Movies/Notes/readme.txt", "loose.nfo")
+    nfo = add_check("files", "*.nfo, *.exe")
+    sample = add_check("folders", "sample")
+    poster = add_check("missing", "poster.*, folder.jpg")
+    year = add_check("misnamed", "* (????)")
+    add_check("files", "*.txt", enabled=False)
+    scan.run()
+    assert scan.found() == {
+        ("Movies/Film (2020)/Film.NFO", nfo), ("loose.nfo", nfo),
+        ("Movies/Bad name/Sample", sample),
+        ("Movies/Bad name", poster), ("Movies/Bad name/Sample", poster),   # videos but no poster
+        ("Movies/Bad name", year), ("Movies/Bad name/Sample", year),       # no year in the name
+    }
+
+
+def test_editing_a_check_looks_again_and_removing_it_drops_its_findings(scan):
+    put(scan, "a.nfo", "b.txt")
+    check = add_check("files", "*.nfo")
+    scan.run()
+    assert scan.found() == {("a.nfo", check)}
+    db.save_custom_check(int(check.split("-")[1]), "Mine", "files", "*.txt", True)
+    scan.run()  # nothing changed on disk, but the check did: every folder is listed again
+    assert scan.found() == {("b.txt", check)}
+    db.delete_custom_check(int(check.split("-")[1]))
+    assert scan.found() == set()
+
+
+def test_your_checks_are_named_in_the_sheet(web):
+    check_id = db.save_custom_check(None, "Info files", "files", "*.mkv.part", True)
+    web.run()
+    d = web.client.get("/detect", query_string={"path": "Movies/Other"}).get_json()
+    assert d["flags"]["Movies/Other/x.mkv.part"] == [
+        detect.CHECKS["partial"].message, "Named like “*.mkv.part” (your check “Info files”)."]
+    assert check_id
+
+
+@pytest.mark.parametrize("fields, error", [
+    ({"name": "", "kind": "files", "pattern": "*.nfo"}, "Give the check a name"),
+    ({"name": "x", "kind": "rm -rf", "pattern": "*.nfo"}, "Pick what the check looks at"),
+    ({"name": "x", "kind": "files", "pattern": " , "}, "Add a name pattern"),
+    ({"name": "x", "kind": "files", "pattern": "a/b"}, "without /"),
+    ({"name": "x", "kind": "files", "pattern": ",".join(["*"] * 11)}, "up to 10 patterns"),
+    ({"id": "abc", "name": "x", "kind": "files", "pattern": "*"}, "That check is gone"),
+])
+def test_bad_checks_are_refused(web, fields, error):
+    r = web.client.post("/checks", data=fields, headers={"X-Requested-With": "XMLHttpRequest"})
+    assert r.status_code in (400, 404) and error in r.get_json()["error"]
+    assert db.custom_checks() == []
+
+
+def test_checks_can_be_added_switched_and_removed(web):
+    xhr = {"X-Requested-With": "XMLHttpRequest"}
+    r = web.client.post("/checks", data={"name": " Info   files ", "kind": "files", "pattern": "*.nfo ,, *.EXE"}, headers=xhr)
+    check = r.get_json()["checks"][0]
+    assert check["name"] == "Info files" and check["pattern"] == "*.nfo, *.EXE" and check["enabled"]
+    r = web.client.post("/checks/switch", data={"id": check["id"], "enabled": "0"}, headers=xhr)
+    assert r.get_json()["checks"][0]["enabled"] is False
+    r = web.client.post("/checks/delete", data={"id": check["id"]}, headers=xhr)
+    assert r.get_json()["checks"] == []
+    assert web.client.post("/checks/delete", data={"id": check["id"]}, headers=xhr).status_code == 404

@@ -462,7 +462,7 @@ def refuse_other_sites():
 
 @app.before_request
 def require_login():
-    if request.endpoint in ("login", "static") or signed_in():
+    if request.endpoint in ("login", "static", "favicon") or signed_in():
         return None
     if wants_json() or request.method != "GET":
         return jsonify(ok=False, error="Sign in required"), 401
@@ -482,6 +482,12 @@ def safe_next(target: str) -> str:
     if target.startswith("/") and not target.startswith("//") and not re.search(r"[\x00-\x1f\x7f\\]", target):
         return target
     return url_for("index")
+
+
+@app.route("/favicon.ico")
+def favicon():
+    """Browsers ask for this on their own, before any page says where the icon is."""
+    return redirect(url_for("static", filename="favicon-64.png"))
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -608,6 +614,7 @@ def index():
                                detect_locked=next(o for o in options if o["option"].key == "detect")["source"] == "env",
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
                                presets=presets_view(), cpu_count=len(settings.AVAILABLE_CPUS),
+                               custom_checks=checks_view(), check_kinds=detect.CUSTOM_KINDS,
                                hw_status=hardware.describe(hardware.load()),
                                potato_listed=bool(shrinks),
                                potato_active=any(s["status"] in db.SHRINK_ACTIVE for s in shrinks))
@@ -1107,19 +1114,20 @@ def video_info():
         return jsonify(ok=False, error="Couldn't read this video's details."), 400
 
 
-def detect_flags(rel_path: str) -> tuple[list[str], dict[str, list[str]], set[str]]:
+def detect_flags(rel_path: str) -> tuple[dict, dict[str, list[str]], set[str]]:
     """Detect mode's findings for a folder: the checks that are on, the problems with items in the
     folder ({item: [messages]}), and the subfolders with a problem somewhere inside."""
-    checks = detect.enabled()
+    checks = detect.active()
     flags, inside = {}, set()
-    for row in sorted(db.detect_findings(rel_path, checks), key=lambda r: r["check_id"]):
+    order = {cid: i for i, cid in enumerate(checks)}
+    for row in sorted(db.detect_findings(rel_path, list(checks)), key=lambda r: order[r["check_id"]]):
         rest = row["rel"][len(rel_path) + 1:] if rel_path else row["rel"]
         top, deeper, _ = rest.partition("/")
         item = f"{rel_path}/{top}" if rel_path else top
         if deeper:
             inside.add(item)
         else:
-            flags.setdefault(item, []).append(detect.CHECKS[row["check_id"]].message)
+            flags.setdefault(item, []).append(checks[row["check_id"]].message)
     return checks, flags, inside
 
 
@@ -1304,7 +1312,8 @@ def potato_jobs():
         "started_at": r["started_at"] or 0, "finished_at": r["finished_at"] or 0,
     } for r in db.shrinks_view()]
     return jsonify(ok=True, now=int(time.time()), items=items, work_problem=media.work_ready(),
-                   savings=savings_text())
+                   savings=savings_text(),
+                   waiting_for=None if settings.shrink_window_open() else settings.get("shrink_from"))
 
 
 @app.route("/potato/cancel", methods=["POST"])
@@ -1361,6 +1370,72 @@ def delete_preset():
         db.write_settings({"shrink_preset": presets.DEFAULT_ID})
     note(f"potato preset removed: {gone['name']}")
     return jsonify(ok=True, presets=presets_view(), default=settings.get("shrink_preset"))
+
+
+# Your own checks for detect mode (Options → Detect).
+MAX_CHECKS, MAX_PATTERNS, MAX_PATTERN = 30, 10, 100
+
+
+def checks_view() -> list[dict]:
+    return [{"id": r["id"], "name": r["name"], "kind": r["kind"], "kind_label": detect.CUSTOM_KINDS[r["kind"]],
+             "pattern": r["pattern"], "enabled": bool(r["enabled"])}
+            for r in db.custom_checks() if r["kind"] in detect.CUSTOM_KINDS]
+
+
+def check_fields(form) -> tuple[str, str, str]:
+    """A check's name, kind and patterns from the form, tidied, or ValueError."""
+    name = " ".join(form.get("name", "").split())
+    if not name or len(name) > 60 or any(unicodedata.category(c) == "Cc" for c in name):
+        raise ValueError("Give the check a name of up to 60 characters.")
+    kind = form.get("kind", "")
+    if kind not in detect.CUSTOM_KINDS:
+        raise ValueError("Pick what the check looks at.")
+    pats = [" ".join(p.split()) for p in form.get("pattern", "").split(",") if p.strip()]
+    if not pats:
+        raise ValueError("Add a name pattern, like *.nfo.")
+    if len(pats) > MAX_PATTERNS:
+        raise ValueError(f"Use up to {MAX_PATTERNS} patterns.")
+    for p in pats:
+        if len(p) > MAX_PATTERN or "/" in p or any(unicodedata.category(c) == "Cc" for c in p):
+            raise ValueError(f"“{p[:40]}” can't be used: patterns are names, without /, up to {MAX_PATTERN} characters.")
+    return name, kind, ", ".join(pats)
+
+
+@app.route("/checks", methods=["POST"])
+def save_check():
+    """Add one of your checks (no id) or change one (id)."""
+    check_id = whole_number(request.form.get("id")) if request.form.get("id") else None
+    if request.form.get("id") and check_id is None:
+        return jsonify(ok=False, error="That check is gone. Reload the page."), 404
+    try:
+        name, kind, pattern = check_fields(request.form)
+        if check_id is None and len(db.custom_checks()) >= MAX_CHECKS:
+            raise ValueError(f"There can be up to {MAX_CHECKS} checks.")
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    saved = db.save_custom_check(check_id, name, kind, pattern, request.form.get("enabled", "1") == "1")
+    if saved is None:
+        return jsonify(ok=False, error="That check is gone. Reload the page."), 404
+    note(f"detect check {'changed' if check_id else 'added'}: {name} ({detect.CUSTOM_KINDS[kind].lower()} {pattern})")
+    return jsonify(ok=True, id=saved, checks=checks_view())
+
+
+@app.route("/checks/switch", methods=["POST"])
+def switch_check():
+    check_id = whole_number(request.form.get("id"))
+    if check_id is None or not db.set_custom_check(check_id, request.form.get("enabled") == "1"):
+        return jsonify(ok=False, error="That check is gone. Reload the page."), 404
+    return jsonify(ok=True, checks=checks_view())
+
+
+@app.route("/checks/delete", methods=["POST"])
+def delete_check():
+    check_id = whole_number(request.form.get("id"))
+    gone = next((c for c in checks_view() if c["id"] == check_id), None)
+    if gone is None or not db.delete_custom_check(check_id):
+        return jsonify(ok=False, error="That check is gone. Reload the page."), 404
+    note(f"detect check removed: {gone['name']}")
+    return jsonify(ok=True, checks=checks_view())
 
 
 @app.route("/jobs")

@@ -6,11 +6,10 @@
     </linearGradient>
   </defs>
   <g transform="rotate(-24 256 256)">
-    <path d="M150 122C206 96 246 128 300 122C372 114 446 130 474 198C500 262 474 344 406 374C350 398 310 378 254 388C186 400 104 402 58 346C16 294 26 216 72 168C96 143 122 135 150 122Z" fill="url(#skin)" stroke="#7d4a20" stroke-width="20" stroke-linejoin="round"/>
-    <path d="M112 196C130 172 152 160 178 152" fill="none" stroke="#fbe3b8" stroke-width="16" stroke-linecap="round"/>
+    <path d="M256 108C372 102 468 160 470 252C472 344 384 404 260 404C140 404 42 350 42 258C42 166 140 114 256 108Z" fill="url(#skin)" stroke="#7d4a20" stroke-width="20" stroke-linejoin="round"/>
+    <path d="M104 208C122 172 160 148 208 140" fill="none" stroke="#fbe3b8" stroke-width="16" stroke-linecap="round"/>
     <g fill="none" stroke="#7d4a20" stroke-width="14" stroke-linecap="round">
-      <path d="M92 290q16 18 36 8M364 168q20-12 36 6M404 306q18-2 24-20M168 352q14 8 28-2"/>
+      <path d="M112 292q16 16 36 8M344 166q20-12 36 6M396 300q18-2 24-20M222 352q14 8 28-2M256 218q12 10 26 2"/>
     </g>
   </g>
-  <path d="M208 182v148a14 14 0 0 0 21 12l124-74a14 14 0 0 0 0-24l-124-74a14 14 0 0 0-21 12z" fill="#fff" stroke="#7d4a20" stroke-width="12" stroke-linejoin="round"/>
 </svg>
