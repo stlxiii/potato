@@ -207,7 +207,7 @@ container. A variable always wins, and the option then appears greyed out.
 | Sort by size with sizes: turning sizes on sorts by Largest, turning them off sorts by name (on the device that does it) | `POTATO_SIZES_SORT` (`1` or `0`) | on |
 | Stay signed in for | `POTATO_SESSION_DAYS` | `30` days |
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
-| Detect mode: look through the folders for the problems turned on below, the same as the scan button | `POTATO_DETECT` (`1` or `0`) | off |
+| Detect mode: look through the folders for the problems turned on below, the same as the magnifier button | `POTATO_DETECT` (`1` or `0`) | off |
 | Subtitles without a video: a subtitle whose name matches no video in its folder | `POTATO_DETECT_SUBTITLES` (`1` or `0`) | off |
 | Partial downloads: files whose name ends in `.part` | `POTATO_DETECT_PARTIAL` (`1` or `0`) | off |
 | Default preset | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
@@ -257,7 +257,7 @@ Other variables:
   first, because adding up folders on a big library takes a while and can wake sleeping disks. With
   sizes on, every file and folder shows its size, and you can sort by **Largest** once potato has
   counted the folders in the background.
-- **The scan button** next to it turns on **detect mode**: a slow look through the folders, at the
+- **The magnifier button** next to it turns on **detect mode**: a slow look through the folders, at the
   lowest priority, for things that need fixing. Pick what to look for in Options, under Detect (all
   off at first): subtitles that no video in their folder is named like (so Plex won't pair them),
   and partial downloads (names ending in `.part`). Items with a problem turn yellow, and their sheet

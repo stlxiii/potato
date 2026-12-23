@@ -85,7 +85,7 @@ OPTIONS = [
     Option("detect", "POTATO_DETECT", "switch", False, "Detect mode",
            "Looks through the folders slowly, at the lowest priority, for the problems turned on below, "
            "and highlights them in yellow. The folder on screen goes first. It reads every folder, which "
-           "can wake sleeping disks. The scan button at the top does the same.", section="detect"),
+           "can wake sleeping disks. The magnifier button at the top does the same.", section="detect"),
     Option("detect_subtitles", "POTATO_DETECT_SUBTITLES", "switch", False, "Subtitles without a video",
            "A subtitle file whose name doesn't match any video in its folder, so Plex won't pair them. "
            "Movie.en.srt matches Movie.mkv.", section="detect"),
