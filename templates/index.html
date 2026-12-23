@@ -34,8 +34,8 @@
     <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7"/></symbol>
     <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
     <symbol id="i-log" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
-    <symbol id="i-size" viewBox="0 0 24 24"><rect x="2.5" y="7.5" width="19" height="9" rx="2"/><path d="M6.5 7.5v4M10.2 7.5v3M13.8 7.5v3M17.5 7.5v4"/></symbol>
-    <symbol id="i-detect" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+    <symbol id="i-size" viewBox="0 0 24 24"><path d="M12 4v16M8.5 20h7M4.5 7.5h15"/><path d="m2.5 14 2.5-6.5 2.5 6.5M16.5 14l2.5-6.5 2.5 6.5"/><path d="M2.5 14a2.5 2.5 0 0 0 5 0zM16.5 14a2.5 2.5 0 0 0 5 0z"/><circle cx="12" cy="4.5" r="1"/></symbol>
+    <symbol id="i-detect" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-select" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
@@ -635,7 +635,7 @@
     // What's listed: search text, plus the Filters switches for hidden and deleted items
     // (both off by default, remembered on this device). Folders always sort first.
     const SHOW_SIZES = {{ show_sizes | tojson }};
-    // Turning sizes on or off (ruler button or Options) also picks the sort, if Options says so:
+    // Turning sizes on or off (scale button or Options) also picks the sort, if Options says so:
     // Largest with sizes, name without. The sort chosen before isn't kept.
     const SIZES_SORT = {{ sizes_sort | tojson }};
     const sortForSizes = (on) => { try { localStorage.setItem('potato.sort', on ? 'size' : 'name'); } catch {} };
@@ -696,7 +696,7 @@
     };
     // Folder sizes are counted on the server in the background as soon as the page is asked for.
     // Until they're in, Largest can't be picked; a remembered Largest sort waits for them.
-    // With sizes turned off (the ruler button) nothing is counted and Largest stays off.
+    // With sizes turned off (the scale button) nothing is counted and Largest stays off.
     const sizeOpt = sort.querySelector('option[value=size]');
     let wanted = 'name';
     try { wanted = localStorage.getItem('potato.sort') || 'name'; } catch {}
@@ -1212,7 +1212,7 @@
       }
     });
 
-    // The ruler button: the same switch as Show sizes in Options.
+    // The scale button: the same switch as Show sizes in Options.
     $('#sizes-btn').addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
