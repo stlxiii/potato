@@ -75,7 +75,7 @@ OPTIONS = [
            "nothing in the trash is removed until you turn this off."),
     Option("show_sizes", "POTATO_SHOW_SIZES", "switch", False, "Show sizes",
            "Sizes in the file list, and sorting by Largest. potato reads every folder to add them up, "
-           "which takes a while on a big library and can wake sleeping disks. The scale button at "
+           "which takes a while on a big library and can wake sleeping disks. The weight button at "
            "the top does the same.", group="Sizes"),
     Option("sizes_sort", "POTATO_SIZES_SORT", "switch", True, "Sort by size with sizes",
            "Turning sizes on sorts the list by Largest, and turning them off sorts it by name. "
@@ -87,7 +87,7 @@ OPTIONS = [
     Option("detect", "POTATO_DETECT", "switch", False, "Detect mode",
            "Looks through the folders slowly, at the lowest priority, for the problems turned on below, "
            "and highlights them in yellow. The folder on screen goes first. It reads every folder, which "
-           "can wake sleeping disks. The eye button at the top does the same.", section="detect"),
+           "can wake sleeping disks. The magnifier button at the top does the same.", section="detect"),
     Option("detect_subtitles", "POTATO_DETECT_SUBTITLES", "switch", False, "Subtitles without a video",
            "A subtitle file whose name doesn't match any video in its folder, so Plex won't pair them. "
            "Movie.en.srt matches Movie.mkv.", section="detect", group="Checks"),
