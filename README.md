@@ -207,6 +207,9 @@ container. A variable always wins, and the option then appears greyed out.
 | Sort by size with sizes: turning sizes on sorts by Largest, turning them off sorts by name (on the device that does it) | `POTATO_SIZES_SORT` (`1` or `0`) | on |
 | Stay signed in for | `POTATO_SESSION_DAYS` | `30` days |
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
+| Detect mode: look through the folders for the problems turned on below, the same as the magnifier button | `POTATO_DETECT` (`1` or `0`) | off |
+| Subtitles without a video: a subtitle whose name matches no video in its folder | `POTATO_DETECT_SUBTITLES` (`1` or `0`) | off |
+| Partial downloads: files whose name ends in `.part` | `POTATO_DETECT_PARTIAL` (`1` or `0`) | off |
 | Default preset | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
 | Minimum saving: keep the original unless the new file is at least this much smaller (you can change it for one job) | `POTATO_SHRINK_MIN_SAVING` | `5` % |
 | Skip lean videos: leave a video alone when its video bitrate is under this for 1080p (scaled for other sizes; 0 tries every video) | `POTATO_SHRINK_LEAN_MBPS` | `1.5` Mb/s |
@@ -254,6 +257,13 @@ Other variables:
   first, because adding up folders on a big library takes a while and can wake sleeping disks. With
   sizes on, every file and folder shows its size, and you can sort by **Largest** once potato has
   counted the folders in the background.
+- **The magnifier button** next to it turns on **detect mode**: a slow look through the folders, at the
+  lowest priority, for things that need fixing. Pick what to look for in Options, under Detect (all
+  off at first): subtitles that no video in their folder is named like (so Plex won't pair them),
+  and partial downloads (names ending in `.part`). Items with a problem turn yellow, and their sheet
+  says what's wrong; a folder with a problem somewhere inside turns lighter yellow, so you can
+  follow it down. The folder on screen is looked at first. Detect mode only reads, never changes
+  anything, but it does read every folder, which can wake sleeping disks.
 - **Filters** shows hidden files and items in the trash.
 - **Log** shows everything potato did: deletes, shrinks, copies, sign-ins and errors.
 
@@ -294,7 +304,8 @@ changes, build the image with `docker build -t potato .` and run `potato` instea
 published name.
 
 - `app.py` is the web app (Flask, served by gunicorn). `worker.py` is the background process, the
-  only code that deletes, moves or overwrites files. `run.py` starts both, switches to
+  only code that deletes, moves or overwrites files. `detect.py` is detect mode's scanner, a third
+  process at the lowest priority that only reads. `run.py` starts all three, switches to
   PUID:PGID, and copies their output to the Log page.
   `check_delete_isolation.py` runs during the build and fails it if code that deletes, moves or
   overwrites files appears anywhere but `worker.py` (subfolders included; `tests/` and virtual

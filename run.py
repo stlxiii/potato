@@ -159,7 +159,9 @@ db.connect().close()
 threading.Thread(target=writer, daemon=True).start()
 say("starting potato" + (" (dev copy: no password)" if os.environ.get("POTATO_DEV") == "1" else ""))
 say(f"running as uid {os.getuid()}, gid {os.getgid()}, umask {os.umask(os.umask(0)):03o}")
-procs = {"worker": start("worker", [sys.executable, "worker.py"]), "web": start("web", WEB)}
+# detect.py (detect mode) only reads, at the lowest priority; its lines go with the worker's.
+procs = {"worker": start("worker", [sys.executable, "worker.py"]), "web": start("web", WEB),
+         "detect": start("worker", [sys.executable, "detect.py"])}
 
 
 def finish(code: int) -> None:

@@ -385,3 +385,17 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .doc.plain { padding: 14px 16px; }
 .doc.plain pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .doc.plain pre { background: none; padding: 0; border-radius: 0; overflow-x: visible; }
+
+/* Detect mode: items that need fixing in yellow, folders with a problem inside in lighter yellow */
+:root { --flag: #eab308; --flag-bg: #fef3c7; --flag-soft: #fffbeb; --flag-text: #713f12; }
+@media (prefers-color-scheme: dark) {
+  :root { --flag: #facc15; --flag-bg: #3a2f0b; --flag-soft: #262111; --flag-text: #fde68a; }
+}
+.row.flag { background: var(--flag-bg); box-shadow: inset 4px 0 var(--flag); }
+.row.flag-inside { background: var(--flag-soft); box-shadow: inset 4px 0 color-mix(in srgb, var(--flag) 45%, transparent); }
+.row.flag:hover { background: color-mix(in srgb, var(--flag-bg) 85%, var(--text) 4%); }
+.row.flag-inside:hover { background: color-mix(in srgb, var(--flag-soft) 85%, var(--text) 4%); }
+.flags { list-style: none; margin: 0 0 12px; padding: 10px 12px; display: grid; gap: 6px; border-radius: 12px;
+  background: var(--flag-bg); color: var(--flag-text); border-left: 4px solid var(--flag); font-size: .9375rem; }
+.opt-section.s-detect .i { color: var(--flag); }
+.row.flag.selected, .row.flag-inside.selected { background: color-mix(in srgb, var(--accent) 14%, var(--flag-bg)); }

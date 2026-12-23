@@ -3,6 +3,7 @@
 The web app only adds and removes marks here. worker.py is the only code that
 deletes files or folders on disk.
 """
+import json
 import os
 import sqlite3
 import time
@@ -81,6 +82,27 @@ CREATE TABLE IF NOT EXISTS sign_ins (
 CREATE TABLE IF NOT EXISTS stats (
     key TEXT PRIMARY KEY,
     value INTEGER NOT NULL
+);
+-- Detect mode (detect.py): the folders it has looked at, and what it found in them.
+CREATE TABLE IF NOT EXISTS detect_folders (
+    rel TEXT PRIMARY KEY,
+    mtime_ns INTEGER NOT NULL,       -- the folder's change time when it was listed
+    checks TEXT NOT NULL,            -- the checks that ran then, like "partial,subtitles"
+    dirs TEXT NOT NULL               -- its subfolders' names, as JSON
+);
+CREATE TABLE IF NOT EXISTS findings (
+    rel TEXT NOT NULL,               -- the item that needs fixing
+    check_id TEXT NOT NULL,
+    folder TEXT NOT NULL,            -- the folder it is in
+    detail TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (rel, check_id)
+);
+CREATE INDEX IF NOT EXISTS findings_folder ON findings (folder);
+-- The folder last opened in potato while detect mode was on: detect.py looks there first.
+CREATE TABLE IF NOT EXISTS detect_focus (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    rel TEXT NOT NULL,
+    at REAL NOT NULL
 );
 """
 # Filled in once per database. For one made before the stats table existed, the start is the
@@ -422,3 +444,74 @@ def rename_shrinks(old: str, new: str, conn: sqlite3.Connection) -> None:
         "UPDATE shrinks SET src = ? || substr(src, ?) WHERE status = 'pending' AND (src = ? OR src LIKE ? ESCAPE '\\')",
         (new, len(old) + 1, old, old.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"),
     )
+
+
+# ---- Detect mode ----------------------------------------------------------------------------
+# Paths inside a folder are found by range: everything after "folder/" and before "folder0"
+# ("0" comes right after "/"), which needs no escaping, unlike LIKE.
+
+def _inside(column: str, rel: str) -> tuple[str, tuple]:
+    """SQL for column being rel or anything inside it; everything for "" (Home)."""
+    if not rel:
+        return "1", ()
+    return f"({column} = ? OR ({column} > ? AND {column} < ?))", (rel, rel + "/", rel + "0")
+
+
+def set_detect_focus(rel: str) -> None:
+    with connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO detect_focus (id, rel, at) VALUES (1, ?, ?)", (rel, time.time()))
+
+
+def detect_focus() -> sqlite3.Row | None:
+    with connect() as conn:
+        return conn.execute("SELECT rel, at FROM detect_focus WHERE id = 1").fetchone()
+
+
+def detect_folder(rel: str) -> sqlite3.Row | None:
+    with connect() as conn:
+        return conn.execute("SELECT mtime_ns, checks, dirs FROM detect_folders WHERE rel = ?", (rel,)).fetchone()
+
+
+def detect_forget(rel: str, conn: sqlite3.Connection | None = None) -> None:
+    """A folder is gone: drop what was known about it and everything inside it."""
+    if conn is None:
+        with connect() as conn:
+            return detect_forget(rel, conn)
+    where, args = _inside("rel", rel)
+    conn.execute(f"DELETE FROM detect_folders WHERE {where}", args)
+    where, args = _inside("folder", rel)
+    conn.execute(f"DELETE FROM findings WHERE {where}", args)
+
+
+def detect_save(rel: str, mtime_ns: int, checks: str, dirs: list[str], found: list[tuple], gone: list[str]) -> None:
+    """What one look at a folder found: found holds (item, check, detail); gone, subfolders no longer there."""
+    with connect() as conn:
+        for sub in gone:
+            detect_forget(sub, conn)
+        conn.execute("DELETE FROM findings WHERE folder = ?", (rel,))
+        conn.executemany("INSERT OR REPLACE INTO findings (rel, check_id, folder, detail) VALUES (?, ?, ?, ?)",
+                         [(item, check, rel, detail) for item, check, detail in found])
+        conn.execute("INSERT OR REPLACE INTO detect_folders (rel, mtime_ns, checks, dirs) VALUES (?, ?, ?, ?)",
+                     (rel, mtime_ns, checks, json.dumps(dirs, ensure_ascii=False)))
+
+
+def detect_findings(rel: str, checks: list[str]) -> list[sqlite3.Row]:
+    """Findings for the given checks inside the folder rel (anywhere below it)."""
+    if not checks:
+        return []
+    if rel:
+        where, args = "(rel > ? AND rel < ?)", (rel + "/", rel + "0")
+    else:
+        where, args = "1", ()
+    marks = ",".join("?" * len(checks))
+    with connect() as conn:
+        return conn.execute(f"SELECT rel, check_id, detail FROM findings WHERE {where} AND check_id IN ({marks})",
+                            (*args, *checks)).fetchall()
+
+
+def detect_count(checks: list[str]) -> int:
+    if not checks:
+        return 0
+    with connect() as conn:
+        return conn.execute(f"SELECT COUNT(DISTINCT rel) FROM findings WHERE check_id IN ({','.join('?' * len(checks))})",
+                            checks).fetchone()[0]

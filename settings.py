@@ -61,7 +61,7 @@ class Option:
     maximum: float = 0
     step: float = 1
     choices: tuple = ()          # (value, label) pairs, for "choice"
-    section: str = "general"     # "general" or "potato": where the dialog shows it
+    section: str = "general"     # "general", "detect" or "potato": where the dialog shows it
 
 
 OPTIONS = [
@@ -82,6 +82,15 @@ OPTIONS = [
            "How long a sign-in lasts on each device.", "days", 1, 365, 1),
     Option("history_days", "POTATO_HISTORY_DAYS", "number", 30, "Keep history for",
            "How long the Log page and the lists of finished jobs keep their entries.", "days", 1, 365, 1),
+    Option("detect", "POTATO_DETECT", "switch", False, "Detect mode",
+           "Looks through the folders slowly, at the lowest priority, for the problems turned on below, "
+           "and highlights them in yellow. The folder on screen goes first. It reads every folder, which "
+           "can wake sleeping disks. The magnifier button at the top does the same.", section="detect"),
+    Option("detect_subtitles", "POTATO_DETECT_SUBTITLES", "switch", False, "Subtitles without a video",
+           "A subtitle file whose name doesn't match any video in its folder, so Plex won't pair them. "
+           "Movie.en.srt matches Movie.mkv.", section="detect"),
+    Option("detect_partial", "POTATO_DETECT_PARTIAL", "switch", False, "Partial downloads",
+           "Files whose name ends in .part, left by a download that didn't finish.", section="detect"),
     Option("shrink_preset", "POTATO_SHRINK_PRESET", "preset", presets.DEFAULT_ID, "Default preset",
            "Picked first in the potato dialog. The variable takes a preset's name.", section="potato"),
     Option("shrink_min_saving", "POTATO_SHRINK_MIN_SAVING", "number", 5, "Minimum saving",

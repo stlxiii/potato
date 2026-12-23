@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 
 VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".webm", ".mpg", ".mpeg", ".ts", ".m2ts", ".flv", ".ogv"}
+# Subtitle files Plex picks up next to a video when they are named like it: "Movie (2020).en.forced.srt".
+SUBTITLE_EXTS = {".srt", ".ass", ".ssa", ".vtt", ".smi", ".sub"}
 MP4_EXTS = {".mp4", ".m4v"}
 WORK = Path(os.environ.get("POTATO_WORK", "/work"))
 

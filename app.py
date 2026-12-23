@@ -23,6 +23,7 @@ from markdown_it.common.utils import escapeHtml
 from markupsafe import Markup
 
 import db
+import detect
 import hardware
 import media
 import presets
@@ -147,7 +148,7 @@ def viewable(path: Path) -> bool:
 
 
 # Subtitles Plex picks up when they're named like the video: "Movie (2020).en.forced.srt".
-SUBTITLE_EXTS = {".srt", ".ass", ".ssa", ".vtt", ".smi", ".sub"}
+SUBTITLE_EXTS = media.SUBTITLE_EXTS
 SUBTITLE_FLAGS = {"forced", "sdh", "cc", "hi", "default"}
 LANGUAGE_CODES = {
     "en", "eng", "fr", "fre", "fra", "es", "spa", "de", "ger", "deu", "it", "ita", "pt", "por", "nl", "dut", "nld",
@@ -380,7 +381,7 @@ def asset_version():
 
 
 # Not logged: assets, and what the Log page and trash list fetch while they're open.
-QUIET_GETS = ("/log/data", "/upload/check", "/trash", "/jobs", "/folders", "/sizes", "/potato/jobs", "/potato/preview")
+QUIET_GETS = ("/log/data", "/upload/check", "/trash", "/jobs", "/folders", "/sizes", "/detect", "/potato/jobs", "/potato/preview")
 
 
 @app.context_processor
@@ -587,6 +588,13 @@ def index():
             })
         items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
         subtitle_names(items)
+        detect_on = settings.get("detect")
+        checks, flags, inside = detect_flags(rel_path) if detect_on else ([], {}, set())
+        if detect_on:
+            db.set_detect_focus(rel_path)  # detect.py looks here first
+        for item in items:
+            item["flags"] = flags.get(item["rel"], [])
+            item["flag_inside"] = item["rel"] in inside
         shrinks = db.shrinks_view(1)
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                skip_home=skip_home is not None,
@@ -595,6 +603,8 @@ def index():
                                read_only=read_only(), options=options, sizes_ready=sizes is not None,
                                show_sizes=show_sizes, sizes_locked=size_option["source"] == "env",
                                sizes_sort=settings.get("sizes_sort"),
+                               detect_on=detect_on, detect_checks=bool(checks),
+                               detect_locked=next(o for o in options if o["option"].key == "detect")["source"] == "env",
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
                                presets=presets_view(), cpu_count=len(settings.AVAILABLE_CPUS),
                                hw_status=hardware.describe(hardware.load()),
@@ -1094,6 +1104,37 @@ def video_info():
         return jsonify(ok=True, specs=media.specs(media.probe(path, timeout=30), path))
     except (ValueError, OSError, subprocess.TimeoutExpired):
         return jsonify(ok=False, error="Couldn't read this video's details."), 400
+
+
+def detect_flags(rel_path: str) -> tuple[list[str], dict[str, list[str]], set[str]]:
+    """Detect mode's findings for a folder: the checks that are on, the problems with items in the
+    folder ({item: [messages]}), and the subfolders with a problem somewhere inside."""
+    checks = detect.enabled()
+    flags, inside = {}, set()
+    for row in sorted(db.detect_findings(rel_path, checks), key=lambda r: r["check_id"]):
+        rest = row["rel"][len(rel_path) + 1:] if rel_path else row["rel"]
+        top, deeper, _ = rest.partition("/")
+        item = f"{rel_path}/{top}" if rel_path else top
+        if deeper:
+            inside.add(item)
+        else:
+            flags.setdefault(item, []).append(detect.CHECKS[row["check_id"]].message)
+    return checks, flags, inside
+
+
+@app.route("/detect")
+def detect_state():
+    """What detect mode has found in a folder so far; the page asks now and then while it's open."""
+    try:
+        directory = safe_path(request.args.get("path", ""))
+        if not directory.is_dir():
+            raise ValueError("Not a folder")
+    except (ValueError, OSError):
+        return jsonify(ok=False, error="That folder doesn't exist."), 400
+    if not settings.get("detect"):
+        return jsonify(ok=True, on=False, flags={}, inside=[])
+    _, flags, inside = detect_flags(folder_arg(directory))
+    return jsonify(ok=True, on=True, flags=flags, inside=sorted(inside))
 
 
 @app.route("/sizes")
