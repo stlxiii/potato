@@ -238,9 +238,9 @@ Other variables:
 - **Name like the video:** in a folder with one video and one subtitle file (posters and other
   files don't count), the subtitle's ⋯ menu offers to rename it after the video, so Plex finds it. A language or flag in its name is kept
   (`English.srt` becomes `Movie (2020).en.srt`), and you see the new name before it's changed.
-- **`.txt` and `.md` files** open when you tap them: text as it is, Markdown formatted. Potato
-  doesn't offer other files for opening or download. Links in a Markdown file to other `.md` or
-  `.txt` files on the server open those; pictures show their description instead, and HTML in the
+- **`.txt`, `.md` and subtitle files** (`.srt`, `.ass`, `.ssa`, `.vtt`, `.smi`, `.sub`) open when you
+  tap them: text and subtitles as they are, Markdown formatted. Potato doesn't offer other files for
+  opening or download. Links in a Markdown file to other files potato can show open those; pictures show their description instead, and HTML in the
   file is shown as text, never run.
 - **Delete** puts an item in the trash (the trash button at the top right). It's really deleted
   after the delay set in Options, and until then you can restore it. **Delete now** skips the wait.
@@ -336,7 +336,7 @@ python3 -m venv .venv
 
 The tests cover the code that replaces and deletes files: shrinking, the swap with the original,
 recovering after a restart, the trash, renaming, and `check_delete_isolation.py`. Also the lean
-skip, showing `.md` and `.txt` files, and naming subtitles like their video. The first tests came
+skip, showing `.md`, `.txt` and subtitle files, and naming subtitles like their video. The first tests came
 from [klppl/potatoes](https://github.com/klppl/potatoes), a fork of potato.
 
 ## License

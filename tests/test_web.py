@@ -88,6 +88,16 @@ def test_other_files_are_not_shown(web, rel):
     assert b"secret" not in page.get_data()
 
 
+def test_subtitles_are_shown_as_text(web):
+    put(web, "Film/Film.en.srt", "1\n00:00:01,000 --> 00:00:02,000\n<i>Caf\u00e9</i>\n")
+    put(web, "Film/Film.fr.srt", "1\n00:00:01,000 --> 00:00:02,000\nCaf\u00e9\n".encode("cp1252"))
+    put(web, "Film/Film.sub", b"\x00\x00\x01\xba")  # a VobSub picture file: not text
+    html = view(web, "Film/Film.en.srt").get_data(as_text=True)
+    assert "<pre>1\n00:00:01,000 --&gt; 00:00:02,000\n&lt;i&gt;Caf\u00e9&lt;/i&gt;\n</pre>" in html
+    assert "Caf\u00e9" in view(web, "Film/Film.fr.srt").get_data(as_text=True)
+    assert view(web, "Film/Film.sub").status_code == 302
+
+
 def test_text_rows_open_the_viewer(web):
     put(web, "Notes/a.md", "x")
     put(web, "Notes/film.mkv", b"x")

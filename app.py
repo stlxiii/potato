@@ -138,8 +138,9 @@ KINDS = {
 }
 
 
-# The only files potato shows: as a page of text, never as the file itself.
-VIEWABLE = {".md", ".txt"}
+# The only files potato shows: as a page of text, never as the file itself. Subtitles too
+# (.srt and the like), as plain text.
+VIEWABLE = {".md", ".txt"} | media.SUBTITLE_EXTS
 VIEW_MAX = 1024 * 1024  # bytes shown; the rest of a bigger file is left out
 
 
@@ -1037,7 +1038,7 @@ def read_text(path: Path) -> tuple[str, bool]:
 
 
 def md_link(self, tokens, idx, options, env):
-    """Links in Markdown: web links open in a new tab; links to .md and .txt files next to it open
+    """Links in Markdown: web links open in a new tab; links to files potato can show (VIEWABLE) open
     them in potato; other links to files on the server do nothing, as potato doesn't serve files."""
     token = tokens[idx]
     href = token.attrGet("href") or ""
@@ -1055,7 +1056,7 @@ def md_link(self, tokens, idx, options, env):
             token.attrSet("href", url_for("view", path=target) + (f"#{parts.fragment}" if parts.fragment else ""))
         else:
             token.attrs.pop("href", None)
-            token.attrSet("title", "Potato only opens .md and .txt files")
+            token.attrSet("title", "Potato only opens text, Markdown and subtitle files")
     return self.renderToken(tokens, idx, options, env)
 
 
@@ -1074,12 +1075,12 @@ MARKDOWN.add_render_rule("image", md_image)
 
 @app.route("/view")
 def view():
-    """Show a .md or .txt file as a page: Markdown formatted, text as it is."""
+    """Show a .md, .txt or subtitle file as a page: Markdown formatted, the others as they are."""
     rel_in = request.args.get("path", "")
     try:
         path = safe_path(rel_in)
         if not (path.is_file() and viewable(path) and viewable(Path(rel_in))):
-            raise ValueError("Only .md and .txt files can be shown")
+            raise ValueError("Only text, Markdown and subtitle files can be shown")
         st = path.stat()
         text, cut = read_text(path)
     except (ValueError, OSError):
