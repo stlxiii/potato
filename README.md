@@ -317,7 +317,10 @@ published name.
   (`POTATO_DEV=1`, which must never be set on a real install). `dev/mock-media.sh` fills a test
   folder with tiny real videos, pictures and subtitles (`reset` starts it over). Both read your
   folders from `dev/dev.env`: copy `dev/dev.env.example` to `dev/dev.env` and set them there.
-  git ignores `dev.env`, so your paths stay on your machine.
+  git ignores `dev.env`, so your paths stay on your machine. The test copy's image, `potato:dev`, is
+  the normal one plus pytest and Playwright with headless Chromium and WebKit (`dev/Dockerfile`,
+  pinned in `dev/requirements-pages.txt`), to run the tests and check pages inside it; the
+  published image leaves them out.
 - `tests/` holds the tests (pytest). They use temporary folders and tiny videos made with ffmpeg,
   never your media. See "Running the tests" below.
 - `unraid/potato.xml` is the template for Unraid's Apps tab, `unraid/icon.svg` the icon (`icon.png`
