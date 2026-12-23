@@ -1,4 +1,8 @@
-FROM python:3.13-slim
+# EXTRAS=dev (dev/run-dev.sh) adds pytest and Playwright for the test copy, before the code so they
+# stay cached; the published image is built without it and has neither.
+ARG EXTRAS=none
+
+FROM python:3.13-slim AS system
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
@@ -21,6 +25,18 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+
+FROM system AS extras-none
+
+FROM system AS extras-dev
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+COPY requirements-dev.txt dev/requirements-pages.txt /tmp/req/
+RUN pip install --no-cache-dir "$(grep "^pytest==" /tmp/req/requirements-dev.txt)" -r /tmp/req/requirements-pages.txt \
+ && playwright install --with-deps --only-shell chromium webkit \
+ && chmod -R a+rX /opt/playwright \
+ && rm -rf /var/lib/apt/lists/* /tmp/req
+
+FROM extras-${EXTRAS}
 
 COPY app.py db.py settings.py volumes.py media.py presets.py hardware.py worker.py detect.py run.py check_delete_isolation.py ./
 COPY templates templates
