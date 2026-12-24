@@ -34,8 +34,9 @@
     <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7"/></symbol>
     <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
     <symbol id="i-log" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
-    <symbol id="i-size" viewBox="0 0 24 24"><path d="M12 4v16M8.5 20h7M4.5 7.5h15"/><path d="m2.5 14 2.5-6.5 2.5 6.5M16.5 14l2.5-6.5 2.5 6.5"/><path d="M2.5 14a2.5 2.5 0 0 0 5 0zM16.5 14a2.5 2.5 0 0 0 5 0z"/><circle cx="12" cy="4.5" r="1"/></symbol>
-    <symbol id="i-detect" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-size" viewBox="0 0 24 24"><circle cx="12" cy="3.9" r="2"/><path d="M12 5.9V7M7 7h10l3.5 14h-17z"/></symbol>
+    <symbol id="i-detect" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.2"/><path d="m15.3 15.3 5.2 5.2"/><path d="M5.9 10s1.6-2.7 4.1-2.7 4.1 2.7 4.1 2.7-1.6 2.7-4.1 2.7S5.9 10 5.9 10z" stroke-width="1.5"/><circle cx="10" cy="10" r="1" stroke-width="1.5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
     <symbol id="i-select" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
@@ -199,7 +200,7 @@
         <input type="checkbox" id="show-hidden"><i aria-hidden="true"></i></label>
       <label class="switch"><span><b>Show deleted files</b><small>Waiting for the cleanup worker. They can still be restored.</small></span>
         <input type="checkbox" id="show-deleted"><i aria-hidden="true"></i></label>
-      <label class="switch"{% if not detect_on %} hidden{% endif %}><span><b>Only things to fix</b><small>What detect mode found: items that need fixing, and folders with something inside that does.</small></span>
+      <label class="switch"{% if not detect_on %} hidden{% endif %}><span><b>Only folders with things to fix</b><small>Folders that detect mode flagged, or with something flagged inside. Files always show.</small></span>
         <input type="checkbox" id="only-flagged"><i aria-hidden="true"></i></label>
       <div class="row2"><button class="btn primary" type="button" data-close>Done</button></div>
     </div>
@@ -435,6 +436,7 @@
     <div class="toast {{ category }}" role="status">{{ message }}</div>
     {% endfor %}
   </div>
+  <button class="btn icon scroll-btn down" type="button" id="scroll-btn" hidden title="Scroll to the bottom" aria-label="Scroll to the bottom"><svg class="i"><use href="#i-up"/></svg></button>
   <div class="drop" aria-hidden="true">Drop files to upload here</div>
 
   <script nonce="{{ nonce }}">
@@ -635,7 +637,7 @@
     // What's listed: search text, plus the Filters switches for hidden and deleted items
     // (both off by default, remembered on this device). Folders always sort first.
     const SHOW_SIZES = {{ show_sizes | tojson }};
-    // Turning sizes on or off (scale button or Options) also picks the sort, if Options says so:
+    // Turning sizes on or off (weight button or Options) also picks the sort, if Options says so:
     // Largest with sizes, name without. The sort chosen before isn't kept.
     const SIZES_SORT = {{ sizes_sort | tojson }};
     const sortForSizes = (on) => { try { localStorage.setItem('potato.sort', on ? 'size' : 'name'); } catch {} };
@@ -647,14 +649,15 @@
       showDeleted.checked = localStorage.getItem('potato.showDeleted') === '1';
       onlyFlagged.checked = localStorage.getItem('potato.onlyFlagged') === '1';
     } catch {}
-    // Only things to fix: what detect mode flagged. It does nothing while detect mode is off.
+    // Only things to fix: folders that detect mode flagged (files always show). It does nothing
+    // while detect mode is off.
     const flaggedOnly = () => DETECT_ON && onlyFlagged.checked;
     const applyFilter = () => {
       const q = search.value.trim().toLowerCase();
       let dirs = 0, files = 0, bytes = 0, concealed = 0;
       rows.forEach((r) => {
         const allowed = (showHidden.checked || r.dataset.hidden !== '1') && (showDeleted.checked || r.dataset.deleted !== '1')
-          && (!flaggedOnly() || r.classList.contains('flag') || r.classList.contains('flag-inside'));
+          && (!flaggedOnly() || r.dataset.dir !== '1' || r.classList.contains('flag') || r.classList.contains('flag-inside'));
         const visible = allowed && (!q || r.dataset.name.toLowerCase().includes(q));
         r.hidden = !visible;
         if (!allowed) concealed++;
@@ -670,7 +673,7 @@
       $('.filter-btn .dot').hidden = !(showHidden.checked || showDeleted.checked || flaggedOnly());
       emptyBox.hidden = dirs + files > 0;
       $('#empty-text').textContent = q ? `Nothing here matches “${search.value}”.`
-        : concealed && flaggedOnly() ? 'Nothing to fix here, as far as detect mode has looked. Turn off “Only things to fix” in Filters to see everything.'
+        : concealed && flaggedOnly() ? 'Nothing to fix here, as far as detect mode has looked. Turn off “Only folders with things to fix” in Filters to see everything.'
         : concealed ? 'Only hidden or deleted items are here. Turn them on in Filters.'
         : 'This folder is empty. Tap Upload to add files.';
     };
@@ -696,7 +699,7 @@
     };
     // Folder sizes are counted on the server in the background as soon as the page is asked for.
     // Until they're in, Largest can't be picked; a remembered Largest sort waits for them.
-    // With sizes turned off (the scale button) nothing is counted and Largest stays off.
+    // With sizes turned off (the weight button) nothing is counted and Largest stays off.
     const sizeOpt = sort.querySelector('option[value=size]');
     let wanted = 'name';
     try { wanted = localStorage.getItem('potato.sort') || 'name'; } catch {}
@@ -1134,7 +1137,9 @@
       const active = data.items.filter((i) => P_ACTIVE.includes(i.status));
       const runningAll = active.filter((i) => i.status !== 'pending');
       const running = runningAll[0];
-      if (active.length) {
+      // Waiting for the set times (Options, Potato, Schedule): no card until a video starts.
+      const showCard = runningAll.length > 0 || (active.length > 0 && !data.waiting_for);
+      if (showCard) {
         if (!potatoCard) {
           potatoCard = document.createElement('div');
           potatoCard.className = 'toast progress job potato-card';
@@ -1147,6 +1152,8 @@
           ? `Potato: “${running.name}”` + (also > 0 ? ` and ${also} more` : '') : 'Potato: starting…';
         potatoCard.querySelector('.how').textContent = (running ? runText(running) : data.waiting_for ? `Waiting for ${data.waiting_for}` : 'Waiting…') + (waiting ? ` · ${waiting} more waiting` : '');
         potatoCard.querySelector('.bar span').style.width = running ? (running.progress * 100).toFixed(1) + '%' : '0';
+      } else if (potatoCard && active.length) {
+        potatoCard.remove(); potatoCard = null;
       } else if (potatoCard) {
         potatoCard.remove(); potatoCard = null;
         const finished = data.items.filter((i) => i.finished_at >= potatoStart);
@@ -1161,7 +1168,7 @@
         toast(msg, ok.length ? 'success' : '');
       }
       if (pqDlg.open) renderQueue(data);
-      if (active.length || pqDlg.open) potatoTimer = setTimeout(watchPotato, pqDlg.open ? 2000 : 4000);
+      if (active.length || pqDlg.open) potatoTimer = setTimeout(watchPotato, pqDlg.open ? 2000 : showCard ? 4000 : 30000);
     };
     const openQueue = () => { pqDlg.showModal(); pqDlg.focus(); watchPotato(); };
     $('#potato-show-queue').addEventListener('click', () => { potatoDlg.close(); openQueue(); });
@@ -1212,7 +1219,7 @@
       }
     });
 
-    // The scale button: the same switch as Show sizes in Options.
+    // The weight button: the same switch as Show sizes in Options.
     $('#sizes-btn').addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
@@ -1469,6 +1476,24 @@
         requestAnimationFrame(() => scrollTo(0, place.y));
       }
     } catch {}
+
+    // The round button at the bottom right: in the top half of a long list it goes to the end,
+    // past the middle it goes back to the top. Short lists don't get it.
+    const scrollBtn = $('#scroll-btn');
+    const placeScrollBtn = () => {
+      const max = document.documentElement.scrollHeight - innerHeight;
+      scrollBtn.hidden = max < innerHeight * 0.75;
+      document.body.classList.toggle('scroll-room', !scrollBtn.hidden);
+      const down = scrollY < max / 2;
+      if (down === scrollBtn.classList.contains('down')) return;
+      scrollBtn.classList.toggle('down', down);
+      scrollBtn.title = down ? 'Scroll to the bottom' : 'Scroll to the top';
+      scrollBtn.setAttribute('aria-label', scrollBtn.title);
+    };
+    addEventListener('scroll', placeScrollBtn, { passive: true });
+    new ResizeObserver(placeScrollBtn).observe(document.body);
+    scrollBtn.addEventListener('click', () => scrollTo({
+      top: scrollBtn.classList.contains('down') ? document.documentElement.scrollHeight : 0, behavior: 'smooth' }));
   })();
   </script>
 </body>

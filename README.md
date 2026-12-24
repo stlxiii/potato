@@ -208,11 +208,11 @@ then appears greyed out.
 | --- | --- | --- |
 | Delete after: how long deleted items wait in the trash | `POTATO_DELETE_DELAY_HOURS` | `8` hours |
 | Read-only mode: no uploads, new folders, copies, moves or deletes, and shrinking pauses. Restore still works. | `POTATO_READ_ONLY` (`1` or `0`) | off |
-| Show sizes: sizes in the file list and sorting by Largest, the same as the scale button | `POTATO_SHOW_SIZES` (`1` or `0`) | off |
+| Show sizes: sizes in the file list and sorting by Largest, the same as the weight button | `POTATO_SHOW_SIZES` (`1` or `0`) | off |
 | Sort by size with sizes: turning sizes on sorts by Largest, turning them off sorts by name (on the device that does it) | `POTATO_SIZES_SORT` (`1` or `0`) | on |
 | Stay signed in for | `POTATO_SESSION_DAYS` | `30` days |
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
-| Detect mode: look through the folders for the problems turned on below, the same as the eye button | `POTATO_DETECT` (`1` or `0`) | off |
+| Detect mode: look through the folders for the problems turned on below, the same as the magnifier button | `POTATO_DETECT` (`1` or `0`) | off |
 | Subtitles without a video: a subtitle whose name matches no video in its folder | `POTATO_DETECT_SUBTITLES` (`1` or `0`) | off |
 | Partial downloads: files whose name ends in `.part` | `POTATO_DETECT_PARTIAL` (`1` or `0`) | off |
 | Default preset | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
@@ -260,11 +260,11 @@ Other variables:
 - If the main page would show nothing but one mounted folder, potato opens that folder instead.
 - **Upload** and **New folder** appear in folders potato can write to. An upload waits in the work
   folder until it's complete, and is refused if there isn't enough room for it.
-- **The scale button** at the top right turns sizes on and off for the whole app. They're off at
+- **The weight button** at the top right turns sizes on and off for the whole app. They're off at
   first, because adding up folders on a big library takes a while and can wake sleeping disks. With
   sizes on, every file and folder shows its size, and you can sort by **Largest** once potato has
   counted the folders in the background.
-- **The eye button** next to it turns on **detect mode**: a slow look through the folders, at the
+- **The magnifier button** next to it turns on **detect mode**: a slow look through the folders, at the
   lowest priority, for things that need fixing. Pick what to look for in Options, under Detect (all
   off at first): subtitles that no video in their folder is named like (so Plex won't pair them),
   and partial downloads (names ending in `.part`). Items with a problem turn yellow, and their sheet
@@ -277,7 +277,7 @@ Other variables:
   folders with a video but no file named like `poster.*`, or folders with a video not named like
   `* (????)` (no year at the end).
 - **Filters** shows hidden files and items in the trash, and with detect mode on can show only the
-  things to fix.
+  folders with things to fix (files always show).
 - **Log** shows everything potato did: deletes, shrinks, copies, sign-ins and errors.
 
 ## How potato keeps your files safe

@@ -151,6 +151,15 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 /* Room under the list for the progress cards (--cards is set by the page), so the last items can
    scroll above them instead of staying hidden behind. */
 main.wrap { padding-bottom: var(--cards, 0px); }
+/* Scroll to the top or bottom. On narrow screens it sits above the progress cards and the
+   selection bar; wider ones have room for it beside them. */
+.scroll-btn { position: fixed; z-index: 40; right: calc(16px + env(safe-area-inset-right)); border-radius: 50%; box-shadow: var(--shadow);
+  bottom: calc(16px + env(safe-area-inset-bottom) + var(--cards, 0px)); transition: bottom .2s; }
+.scroll-btn svg { transition: transform .2s; }
+.scroll-btn.down svg { transform: rotate(180deg); }
+body.selecting .scroll-btn { bottom: calc(150px + env(safe-area-inset-bottom) + var(--cards, 0px)); }
+/* Room at the end of the page, so the button never covers the last line. */
+body.scroll-room .foot:last-child { margin-bottom: 80px; }
 
 .drop { position: fixed; inset: 0; z-index: 40; display: none; place-items: center; background: color-mix(in srgb, var(--accent) 18%, transparent);
   border: 3px dashed var(--accent); font-size: 1.25rem; font-weight: 600; }
@@ -301,6 +310,8 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
   .selacts .btn { flex: none; min-width: 120px; }
   body.selecting main { padding-bottom: calc(100px + var(--cards, 0px)); }
   body.selecting .toasts { bottom: calc(96px + env(safe-area-inset-bottom)); }
+  .scroll-btn { bottom: calc(16px + env(safe-area-inset-bottom)); }
+  body.selecting .scroll-btn { bottom: calc(96px + env(safe-area-inset-bottom)); }
 }
 
 /* Folder picker */
