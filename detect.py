@@ -42,14 +42,15 @@ PARTIAL = re.compile(r"\.part$", re.I)
 # A check looks at one folder at a time: find(files, subfolders, the folder's own name) gives the
 # names in it that need fixing, with "" standing for the folder itself.
 
-def subtitles_without_video(files: list[str], dirs: list[str], name: str = "") -> dict[str, str]:
-    """Subtitles no video in the folder is named like, as Plex pairs them: Movie.en.forced.srt
-    goes with Movie.mkv."""
+def subtitles_without_video(files: list[str], dirs: list[str], name: str = "",
+                            exts=media.SUBTITLE_EXTS) -> dict[str, str]:
+    """Subtitles (files ending in exts) no video in the folder is named like, as Plex pairs them:
+    Movie.en.forced.srt goes with Movie.mkv."""
     videos = [os.path.splitext(f)[0].lower() for f in files if os.path.splitext(f)[1].lower() in media.VIDEO_EXTS]
     found = {}
     for name in files:
         stem, ext = os.path.splitext(name)
-        if ext.lower() not in media.SUBTITLE_EXTS:
+        if ext.lower() not in exts:
             continue
         stem = stem.lower()
         if not any(stem == v or stem.startswith(v + ".") for v in videos):
@@ -125,11 +126,23 @@ def custom_check(row) -> Check:
     return Check("", find, message, f"{kind}:{label}", row["name"])
 
 
+def subtitle_check() -> Check:
+    """The subtitles check, with the extensions from Options → Subtitles. A list of your own is part of
+    what the check looks for, so changing it lists every folder again."""
+    check, exts = CHECKS["subtitles"], settings.subtitle_exts()
+    if exts == frozenset(media.SUBTITLE_EXTS):
+        return check
+    return Check(check.option, lambda files, dirs, name: subtitles_without_video(files, dirs, name, exts),
+                 check.message, " ".join(sorted(exts)))
+
+
 def active() -> dict[str, Check]:
     """The checks to run, by id, in a fixed order; none while detect mode is off."""
     if not settings.get("detect"):
         return {}
     found = {cid: check for cid, check in sorted(CHECKS.items()) if settings.get(check.option)}
+    if "subtitles" in found:
+        found["subtitles"] = subtitle_check()
     for row in db.custom_checks():
         if row["enabled"]:
             found[f"custom-{row['id']}"] = custom_check(row)

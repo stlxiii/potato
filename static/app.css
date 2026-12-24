@@ -433,3 +433,23 @@ dialog.big { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 16
 .tlist.checks li > .switch b { font-weight: 600; }
 .opt-tab code { font-size: .875em; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); }
 #check-add { justify-self: start; }
+.tab.s-subtitles .i { color: var(--accent); }
+@media (max-width: 480px) { .tab { font-size: .875rem; } .tab .i { display: none; } }
+
+/* Options: subtitle extensions */
+.exts { display: grid; gap: 10px; padding-top: 10px; }
+.exts small { color: var(--muted); font-size: .8125rem; margin-top: -8px; }
+.exts ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.exts li { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 12px; font-weight: 600;
+  background: var(--surface-2); border: 1px solid var(--border); }
+.exts li button { width: 40px; height: 42px; margin: 0 -14px 0 4px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.exts li button:hover { color: var(--danger); }
+.exts[data-locked] ul { opacity: .5; }
+.ext-add { display: flex; gap: 8px; }
+.dlg .ext-add input { flex: 1; min-width: 0; height: 44px; font-size: 16px; }
+#ext-reset { justify-self: start; }
+
+/* Rename like… */
+.like { display: grid; gap: 6px; }
+.like > span { font-weight: 600; }
+.like select { width: 100%; min-width: 0; font-size: 16px; }
