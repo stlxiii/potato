@@ -433,7 +433,7 @@
     </form>
   </dialog>
 
-  <dialog id="newfolder">
+  <dialog id="newfolder" tabindex="-1">
     <form class="dlg" method="post" action="{{ url_for('mkdir') }}">
       <input type="hidden" name="path" value="{{ rel_path }}">
       <h2>New folder</h2>
@@ -486,13 +486,24 @@
     new ResizeObserver(fitCards).observe(toasts);
     const toast = (msg, cls = '') => { const t = document.createElement('div'); t.className = 'toast ' + cls; t.textContent = msg; toasts.append(t); dismiss(t, 5000); };
 
+    // With "Keyboard only when you tap" on (Options), text boxes never take the cursor by
+    // themselves, so an iPad's keyboard opens only when one is tapped. typeInto() puts the cursor
+    // in a box only when it's off, and says whether it did; otherwise it just shows the box.
+    const TAP_TO_TYPE = {{ tap_to_type | tojson }};
+    const typeInto = (el) => {
+      if (TAP_TO_TYPE) { el.scrollIntoView({ block: 'nearest' }); return false; }
+      el.focus(); return true;
+    };
+
     // Dialog helpers. Tapping the dimmed backdrop closes a dialog.
     document.querySelectorAll('dialog').forEach((d) => {
       d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
       d.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => d.close()));
     });
     document.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => {
-      const d = document.getElementById(b.dataset.open); d.showModal(); d.querySelector('input[type=text]')?.focus();
+      const d = document.getElementById(b.dataset.open); d.showModal();
+      const field = d.querySelector('input[type=text]');
+      if (!field || !typeInto(field)) d.focus();
     }));
 
     // Deleted items: a badge with when the cleanup worker will remove them, or why it couldn't.
@@ -656,9 +667,9 @@
       renameField.value = name;
       renameCheck();
       renameDlg.showModal();
-      renameField.focus();
       // The name without its extension is selected, ready to type over.
-      renameField.setSelectionRange(0, name.length - (dir ? '' : extOf(name)).length);
+      if (typeInto(renameField)) renameField.setSelectionRange(0, name.length - (dir ? '' : extOf(name)).length);
+      else renameDlg.focus();
     };
     renameField.addEventListener('input', () => { renameErr.hidden = true; renameCheck(); });
     renameForm.addEventListener('submit', async (e) => {
@@ -1111,7 +1122,7 @@
       e.preventDefault();
       const minField = potatoForm.elements.min_saving;
       if (!minField.checkValidity()) {
-        potatoErr.textContent = 'Minimum saving: use 0 to 90 %.'; potatoErr.hidden = false; minField.focus(); return;
+        potatoErr.textContent = 'Minimum saving: use 0 to 90 %.'; potatoErr.hidden = false; typeInto(minField); return;
       }
       const body = new URLSearchParams({ preset: potatoPreset.value, min_saving: minField.value });
       potatoPaths.forEach((p) => body.append('path', p));
@@ -1283,14 +1294,14 @@
     }
     optForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (extNew && !addExts()) { showTab('subtitles'); extNew.focus(); return; }  // typed, but not added yet
+      if (extNew && !addExts()) { showTab('subtitles'); typeInto(extNew); return; }  // typed, but not added yet
       if (extNew && !extField.value) { showTab('subtitles'); extErr.textContent = 'Add at least one, or reset the list.'; extErr.hidden = false; return; }
       const bad = [...optForm.querySelectorAll('input[type=number]:enabled, input[type=time]:enabled')].find((i) => !i.checkValidity());
       if (bad) {
         const label = bad.closest('.opt').querySelector('b').textContent;
         optErr.textContent = bad.type === 'time' ? label + ': use a time like 23:00.'
           : label + ': use ' + bad.min + ' to ' + bad.max + ' ' + bad.nextElementSibling.textContent + '.';
-        optErr.hidden = false; showTab(bad.closest('.opt-tab').dataset.tab); bad.focus(); return;
+        optErr.hidden = false; showTab(bad.closest('.opt-tab').dataset.tab); typeInto(bad); return;
       }
       const fields = {};
       optForm.querySelectorAll('input[name]:enabled, select[name]:enabled').forEach((i) => { fields[i.name] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
@@ -1426,8 +1437,8 @@
     peForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = peForm.elements;
-      if (!f.name.value.trim()) { peErr.textContent = 'Give the preset a name.'; peErr.hidden = false; f.name.focus(); return; }
-      if (!f.crf.checkValidity()) { peErr.textContent = `Quality: use ${f.crf.min} to ${f.crf.max}.`; peErr.hidden = false; f.crf.focus(); return; }
+      if (!f.name.value.trim()) { peErr.textContent = 'Give the preset a name.'; peErr.hidden = false; typeInto(f.name); return; }
+      if (!f.crf.checkValidity()) { peErr.textContent = `Quality: use ${f.crf.min} to ${f.crf.max}.`; peErr.hidden = false; typeInto(f.crf); return; }
       const fields = { name: f.name.value, codec: f.codec.value, crf: f.crf.value, speed: f.speed.value,
         height: f.height.value, audio: f.audio.value, skip_same: f.skip_same.checked ? '1' : '0' };
       if (f.id.value) fields.id = f.id.value;
@@ -1484,7 +1495,7 @@
       f.kind.value = c ? c.kind : 'files'; f.pattern.value = c ? c.pattern : '';
       $('#ce-title').textContent = c ? 'Edit your check' : 'Add a check';
       $('#ce-hint').textContent = CHECK_HINTS[f.kind.value];
-      ceErr.hidden = true; ceDlg.showModal(); f.name.focus();
+      ceErr.hidden = true; ceDlg.showModal(); if (!typeInto(f.name)) ceDlg.focus();
     };
     ceForm.elements.kind.addEventListener('change', () => { $('#ce-hint').textContent = CHECK_HINTS[ceForm.elements.kind.value]; });
     $('#check-add').addEventListener('click', () => editCheck(null));

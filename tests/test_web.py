@@ -285,3 +285,17 @@ def test_signing_out_over_https_clears_the_secure_cookie(password):
     cookie = page.headers.get("Set-Cookie", "")
     assert page.status_code == 302 and "Expires=Thu, 01 Jan 1970" in cookie and "Secure" in cookie
     assert password.client.get("/", **https).status_code == 302  # back to the sign-in page
+
+
+def test_text_boxes_wait_for_a_tap_by_default(password):
+    """Keyboard only when you tap (on by default): no box takes the cursor by itself."""
+    assert "autofocus" not in password.client.get("/login").get_data(as_text=True)
+    sign_in(password)
+    assert "const TAP_TO_TYPE = true;" in password.client.get("/").get_data(as_text=True)
+
+
+def test_text_boxes_take_the_cursor_with_the_option_off(password, monkeypatch):
+    monkeypatch.setenv("POTATO_TAP_TO_TYPE", "0")
+    assert "autofocus" in password.client.get("/login").get_data(as_text=True)
+    sign_in(password)
+    assert "const TAP_TO_TYPE = false;" in password.client.get("/").get_data(as_text=True)
