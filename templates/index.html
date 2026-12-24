@@ -201,7 +201,7 @@
         <input type="checkbox" id="show-hidden"><i aria-hidden="true"></i></label>
       <label class="switch"><span><b>Show deleted files</b><small>Waiting for the cleanup worker. They can still be restored.</small></span>
         <input type="checkbox" id="show-deleted"><i aria-hidden="true"></i></label>
-      <label class="switch"{% if not detect_on %} hidden{% endif %}><span><b>Only folders with things to fix</b><small>Folders that detect mode flagged, or with something flagged inside. Files always show.</small></span>
+      <label class="switch"{% if not detect_on %} hidden{% endif %}><span><b>Only things to fix</b><small>What detect mode found: items that need fixing, and folders with something inside that does.</small></span>
         <input type="checkbox" id="only-flagged"><i aria-hidden="true"></i></label>
       <div class="row2"><button class="btn primary" type="button" data-close>Done</button></div>
     </div>
@@ -702,15 +702,14 @@
       showDeleted.checked = localStorage.getItem('potato.showDeleted') === '1';
       onlyFlagged.checked = localStorage.getItem('potato.onlyFlagged') === '1';
     } catch {}
-    // Only things to fix: folders that detect mode flagged (files always show). It does nothing
-    // while detect mode is off.
+    // Only things to fix: what detect mode flagged. It does nothing while detect mode is off.
     const flaggedOnly = () => DETECT_ON && onlyFlagged.checked;
     const applyFilter = () => {
       const q = search.value.trim().toLowerCase();
       let dirs = 0, files = 0, bytes = 0, concealed = 0;
       rows.forEach((r) => {
         const allowed = (showHidden.checked || r.dataset.hidden !== '1') && (showDeleted.checked || r.dataset.deleted !== '1')
-          && (!flaggedOnly() || r.dataset.dir !== '1' || r.classList.contains('flag') || r.classList.contains('flag-inside'));
+          && (!flaggedOnly() || r.classList.contains('flag') || r.classList.contains('flag-inside'));
         const visible = allowed && (!q || r.dataset.name.toLowerCase().includes(q));
         r.hidden = !visible;
         if (!allowed) concealed++;
@@ -726,7 +725,7 @@
       $('.filter-btn .dot').hidden = !(showHidden.checked || showDeleted.checked || flaggedOnly());
       emptyBox.hidden = dirs + files > 0;
       $('#empty-text').textContent = q ? `Nothing here matches “${search.value}”.`
-        : concealed && flaggedOnly() ? 'Nothing to fix here, as far as detect mode has looked. Turn off “Only folders with things to fix” in Filters to see everything.'
+        : concealed && flaggedOnly() ? 'Nothing to fix here, as far as detect mode has looked. Turn off “Only things to fix” in Filters to see everything.'
         : concealed ? 'Only hidden or deleted items are here. Turn them on in Filters.'
         : 'This folder is empty. Tap Upload to add files.';
     };

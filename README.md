@@ -281,7 +281,7 @@ Other variables:
   folders with a video but no file named like `poster.*`, or folders with a video not named like
   `* (????)` (no year at the end).
 - **Filters** shows hidden files and items in the trash, and with detect mode on can show only the
-  folders with things to fix (files always show).
+  things to fix.
 - **Log** shows everything potato did: deletes, shrinks, copies, sign-ins and errors.
 
 ## How potato keeps your files safe
