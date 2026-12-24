@@ -1114,11 +1114,15 @@ def video_info():
 
 def detect_flags(rel_path: str) -> tuple[dict, dict[str, list[str]], set[str]]:
     """Detect mode's findings for a folder: the checks that are on, the problems with items in the
-    folder ({item: [messages]}), and the subfolders with a problem somewhere inside."""
+    folder ({item: [messages]}), and the subfolders with a problem somewhere inside. Items in the
+    trash don't count, also before detect.py has looked at their folder again."""
     checks = detect.active()
+    marks = db.active_marks()
     flags, inside = {}, set()
     order = {cid: i for i, cid in enumerate(checks)}
     for row in sorted(db.detect_findings(rel_path, list(checks)), key=lambda r: order[r["check_id"]]):
+        if mark_for(row["rel"], marks):
+            continue
         rest = row["rel"][len(rel_path) + 1:] if rel_path else row["rel"]
         top, deeper, _ = rest.partition("/")
         item = f"{rel_path}/{top}" if rel_path else top

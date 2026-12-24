@@ -9,6 +9,9 @@ inside it straight away. A background pass then goes through everything, now and
 whose change time is the same as last time isn't listed again (its subfolders are remembered), so
 later passes cost little. Unraid's shares don't always update a folder's time when a file lands on
 another disk, so the first pass after a start, and one a day after that, lists every folder anyway.
+
+Items in potato's trash count as already gone: they're never flagged, and a video in the trash
+doesn't go with a subtitle. Trashing or restoring something has its folder looked at again.
 """
 import fnmatch
 import json
@@ -186,11 +189,35 @@ def list_folder(path: Path) -> tuple[list[str], list[str]] | None:
     return files, dirs
 
 
-def visit(rel: str, checks: dict[str, Check], relist: bool) -> tuple[list[str], bool]:
+def trash() -> dict[str, set[str]]:
+    """The names in the trash, by the folder they're in."""
+    found: dict[str, set[str]] = {}
+    for rel in db.active_marks():
+        folder, _, name = rel.rpartition("/")
+        found.setdefault(folder, set()).add(name)
+    return found
+
+
+def in_trash(rel: str, trashed: dict[str, set[str]]) -> bool:
+    """Whether rel, or a folder above it, is in the trash."""
+    while rel:
+        folder, _, name = rel.rpartition("/")
+        if name in trashed.get(folder, ()):
+            return True
+        rel = folder
+    return False
+
+
+def visit(rel: str, checks: dict[str, Check], relist: bool, trashed: dict[str, set[str]]) -> tuple[list[str], bool]:
     """Look at one folder: run the checks on it unless it's unchanged since last time. Returns its
-    subfolders and whether it was listed."""
+    subfolders and whether it was listed. What's in the trash is left out."""
+    if in_trash(rel, trashed):
+        db.detect_forget(rel)
+        return [], False
     path = ROOT / rel if rel else ROOT
-    sig = signature(checks)
+    sig, away = signature(checks), trashed.get(rel, set())
+    if away:  # so trashing or restoring something here looks at the folder again
+        sig += " trash=" + json.dumps(sorted(away), ensure_ascii=False)
     try:
         st = os.stat(path, follow_symlinks=False)
     except OSError:
@@ -205,7 +232,7 @@ def visit(rel: str, checks: dict[str, Check], relist: bool) -> tuple[list[str], 
     if listing is None:
         db.detect_forget(rel)
         return [], True
-    files, dirs = listing
+    files, dirs = ([name for name in names if name not in away] for names in listing)
     own_name = path.name if rel else ""
     found = [(child(rel, name) if name else rel, cid, detail)
              for cid, check in checks.items() for name, detail in check.find(files, dirs, own_name).items()
@@ -226,14 +253,16 @@ def walk(queue: deque, checks: dict[str, Check], relist: bool, interrupted: Call
     listed. Raises Interrupted when a page is opened or the options change; returns how many
     folders were looked at, and adds them to counter["looked"] as it goes."""
     looked = listed = 0
+    trashed = trash()
     next_look = time.monotonic() + LOOK_EVERY
     while queue and (limit is None or looked < limit):
         if time.monotonic() >= next_look:
             if interrupted():
                 raise Interrupted
+            trashed = trash()
             next_look = time.monotonic() + LOOK_EVERY
         rel = queue.popleft()
-        subfolders, did_list = visit(rel, checks, relist or rel == start)
+        subfolders, did_list = visit(rel, checks, relist or rel == start, trashed)
         queue.extend(subfolders)
         looked += 1
         if counter is not None:

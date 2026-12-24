@@ -121,11 +121,11 @@ def test_unchanged_folders_are_not_listed_again(scan):
     library(scan)
     scan.run()
     checks = detect.active()
-    subfolders, listed = detect.visit("Movies", checks, relist=False)
+    subfolders, listed = detect.visit("Movies", checks, relist=False, trashed={})
     assert not listed and sorted(subfolders) == ["Movies/Film (2020)", "Movies/Other"]
-    assert detect.visit("Movies", checks, relist=True)[1]  # the daily pass lists it anyway
+    assert detect.visit("Movies", checks, relist=True, trashed={})[1]  # the daily pass lists it anyway
     touch_folder(scan, "Movies")
-    assert detect.visit("Movies", checks, relist=False)[1]
+    assert detect.visit("Movies", checks, relist=False, trashed={})[1]
 
 
 def test_a_removed_folder_is_forgotten(scan):
@@ -169,6 +169,40 @@ def test_the_opened_folder_is_always_listed(scan):
     assert ("Movies/Other/x.mkv.part", "partial") not in scan.found()
 
 
+def trash(potato, rel: str) -> None:
+    path = potato.root / rel
+    db.mark(rel, path.is_dir(), 1, int(path.stat().st_mtime), 3600)
+
+
+def test_items_in_the_trash_are_not_flagged_until_restored(scan):
+    put(scan, "A/film.mkv.part", "B/Season 1/Old.srt")
+    scan.run()
+    both = {("A/film.mkv.part", "partial"), ("B/Season 1/Old.srt", "subtitles")}
+    assert scan.found() == both
+    trash(scan, "A/film.mkv.part")
+    trash(scan, "B")  # a whole folder: nothing inside it counts either
+    scan.run()
+    assert scan.found() == set()
+    detect.walk(deque(["B/Season 1"]), detect.active(), False, lambda: False, start="B/Season 1")
+    assert scan.found() == set()  # opened from the trash
+    assert db.unmark("A/film.mkv.part") and db.unmark("B")
+    scan.run()
+    assert scan.found() == both
+
+
+def test_a_video_in_the_trash_does_not_count_for_the_others(scan):
+    put(scan, "Film/Film.mkv", "Film/Film.srt")
+    poster = f"custom-{db.save_custom_check(None, 'Poster', 'missing', 'poster.*', True)}"
+    scan.run()
+    assert scan.found() == {("Film", poster)}
+    trash(scan, "Film/Film.mkv")
+    scan.run()
+    assert scan.found() == {("Film/Film.srt", "subtitles")}  # left alone; no video, so no poster needed
+    assert db.unmark("Film/Film.mkv")
+    scan.run()
+    assert scan.found() == {("Film", poster)}
+
+
 # ---- In the web app ---------------------------------------------------------------------
 
 @pytest.fixture
@@ -209,6 +243,15 @@ def test_the_page_can_ask_what_was_found(web):
     d = web.client.get("/detect", query_string={"path": ""}).get_json()
     assert d["flags"] == {"top.part": [detect.CHECKS["partial"].message]} and d["inside"] == ["Movies"]
     assert web.client.get("/detect", query_string={"path": "../outside"}).status_code == 400
+
+
+def test_the_trash_is_not_yellow_even_before_the_next_look(web):
+    trash(web, "top.part")
+    trash(web, "Movies/Other")
+    d = web.client.get("/detect", query_string={"path": ""}).get_json()
+    assert d["flags"] == {} and d["inside"] == ["Movies"]
+    d = web.client.get("/detect", query_string={"path": "Movies"}).get_json()
+    assert d["inside"] == ["Movies/Film (2020)"]
 
 
 def test_nothing_is_yellow_with_detect_mode_off_or_the_check_off(web, monkeypatch):

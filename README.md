@@ -274,8 +274,9 @@ Other variables:
   off at first): subtitles that no video in their folder is named like (so Plex won't pair them),
   and partial downloads (names ending in `.part`). Items with a problem turn yellow, and their sheet
   says what's wrong; a folder with a problem somewhere inside turns lighter yellow, so you can
-  follow it down. The folder on screen is looked at first. Detect mode only reads, never changes
-  anything, but it does read every folder, which can wake sleeping disks.
+  follow it down. The folder on screen is looked at first. Items in the trash count as already
+  gone. Detect mode only reads, never changes anything, but it does read every folder, which can
+  wake sleeping disks.
 
   You can add your own checks there too, with name patterns (`*` for anything, `?` for one
   character, commas between several): files named like `*.nfo`, folders named like `Sample`,
