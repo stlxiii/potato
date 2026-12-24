@@ -71,6 +71,17 @@ def test_partial_files(name, flagged):
     assert bool(detect.partial_files([name], [])) == flagged
 
 
+def test_your_own_subtitle_extensions_are_looked_for(scan, monkeypatch):
+    put(scan, "Film/Film.mkv", "Film/Other.srt", "Film/Other.sup")
+    scan.run()
+    assert scan.found() == {("Film/Other.srt", "subtitles")}
+    before = detect.signature(detect.active())
+    monkeypatch.setenv("POTATO_SUBTITLE_EXTS", "sup")
+    assert detect.signature(detect.active()) != before  # so the folder is listed again, though it's unchanged
+    scan.run()
+    assert scan.found() == {("Film/Other.sup", "subtitles")}
+
+
 def test_nothing_runs_while_detect_mode_is_off(scan, monkeypatch):
     assert detect.enabled() == ["partial", "subtitles"]
     monkeypatch.setenv("POTATO_DETECT", "0")

@@ -139,17 +139,16 @@ KINDS = {
 
 
 # The only files potato shows: as a page of text, never as the file itself. Subtitles too
-# (.srt and the like), as plain text.
-VIEWABLE = {".md", ".txt"} | media.SUBTITLE_EXTS
+# (the extensions in Options → Subtitles), as plain text.
+VIEWABLE = {".md", ".txt"}
 VIEW_MAX = 1024 * 1024  # bytes shown; the rest of a bigger file is left out
 
 
-def viewable(path: Path) -> bool:
-    return path.suffix.lower() in VIEWABLE
+def viewable(path: Path, subtitle_exts: frozenset[str]) -> bool:
+    return path.suffix.lower() in VIEWABLE | subtitle_exts
 
 
 # Subtitles Plex picks up when they're named like the video: "Movie (2020).en.forced.srt".
-SUBTITLE_EXTS = media.SUBTITLE_EXTS
 SUBTITLE_FLAGS = {"forced", "sdh", "cc", "hi", "default"}
 LANGUAGE_CODES = {
     "en", "eng", "fr", "fre", "fra", "es", "spa", "de", "ger", "deu", "it", "ita", "pt", "por", "nl", "dut", "nld",
@@ -189,18 +188,11 @@ def subtitle_tags(stem: str) -> list[str]:
     return tags
 
 
-def subtitle_names(items: list[dict]) -> None:
-    """When a folder holds one video and one subtitle (leaving out hidden items and the trash), offer
-    to name the subtitle like the video, which is how Plex finds it. Sets "match_name" on the subtitle."""
-    shown = [i for i in items if not i["is_dir"] and not i["hidden"] and not i["deleted"]]
-    videos = [i for i in shown if i["kind"] == "video"]
-    subs = [i for i in shown if posixpath.splitext(i["name"])[1].lower() in SUBTITLE_EXTS]
-    if len(videos) != 1 or len(subs) != 1 or not subs[0]["removable"]:
-        return
-    stem, ext = posixpath.splitext(subs[0]["name"])
-    name = posixpath.splitext(videos[0]["name"])[0] + "".join("." + t for t in subtitle_tags(stem)) + ext
-    if name != subs[0]["name"] and len(name.encode()) <= 255:
-        subs[0]["match_name"], subs[0]["match_video"] = name, videos[0]["name"]
+def subtitle_suffix(name: str) -> str:
+    """What a subtitle keeps when it's named like another file: its language, flags and extension.
+    "English.srt" → ".en.srt"."""
+    stem, ext = posixpath.splitext(name)
+    return "".join("." + t for t in subtitle_tags(stem)) + ext
 
 
 def kind_of(path: Path) -> str:
@@ -557,6 +549,7 @@ def index():
         sizes = folder_sizes(directory) if show_sizes else {}
         writable, mounted, locked = can_write(directory), volumes.mounts(), on_read_only_mount(directory)
         read_mode = read_only()
+        subtitle_exts = settings.subtitle_exts()
         items = []
         for path in directory.iterdir():
             try:
@@ -573,6 +566,8 @@ def index():
             modified = datetime.fromtimestamp(st.st_mtime)
             rel = relative(path)
             mark = mark_for(rel, marks)
+            subtitle = not is_dir and path.suffix.lower() in subtitle_exts
+            kind = "folder" if is_dir else kind_of(path)
             items.append({
                 "name": path.name,
                 "rel": rel,
@@ -585,8 +580,9 @@ def index():
                 "removable": removable,
                 "shrinkable": shrinkable,
                 "mounted": "self" if is_mount else "inside" if holds_volume else "",
-                "kind": "folder" if is_dir else kind_of(path),
-                "viewable": not is_dir and viewable(path),
+                "kind": "text" if subtitle and kind == "file" else kind,
+                "viewable": not is_dir and viewable(path, subtitle_exts),
+                "subtitle": subtitle_suffix(path.name) if subtitle else "",
                 "size": (sizes or {}).get(rel, 0) if is_dir else st.st_size,
                 "size_h": (human_size(sizes[rel]) if sizes and rel in sizes else "") if is_dir else human_size(st.st_size),
                 "mtime": int(st.st_mtime),
@@ -594,7 +590,6 @@ def index():
                 "mtime_text": modified.strftime("%b %d, %Y %H:%M"),
             })
         items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
-        subtitle_names(items)
         detect_on = settings.get("detect")
         checks, flags, inside = detect_flags(rel_path) if detect_on else ([], {}, set())
         if detect_on:
@@ -615,6 +610,7 @@ def index():
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),
                                presets=presets_view(), cpu_count=len(settings.AVAILABLE_CPUS),
                                custom_checks=checks_view(), check_kinds=detect.CUSTOM_KINDS,
+                               video_exts=sorted(e[1:] for e in media.VIDEO_EXTS),
                                hw_status=hardware.describe(hardware.load()),
                                potato_listed=bool(shrinks),
                                potato_active=any(s["status"] in db.SHRINK_ACTIVE for s in shrinks))
@@ -1056,7 +1052,7 @@ def md_link(self, tokens, idx, options, env):
         parts = urlsplit(href)
         target = posixpath.normpath(posixpath.join(env["folder"], unquote(parts.path)))
         try:
-            ok = not href.startswith("/") and viewable(Path(target)) and safe_path(target).is_file()
+            ok = not href.startswith("/") and viewable(Path(target), env["subtitle_exts"]) and safe_path(target).is_file()
         except (ValueError, OSError):
             ok = False
         if ok:
@@ -1086,7 +1082,8 @@ def view():
     rel_in = request.args.get("path", "")
     try:
         path = safe_path(rel_in)
-        if not (path.is_file() and viewable(path) and viewable(Path(rel_in))):
+        subtitle_exts = settings.subtitle_exts()
+        if not (path.is_file() and viewable(path, subtitle_exts) and viewable(Path(rel_in), subtitle_exts)):
             raise ValueError("Only text, Markdown and subtitle files can be shown")
         st = path.stat()
         text, cut = read_text(path)
@@ -1099,7 +1096,7 @@ def view():
     return render_template("view.html", name=path.name, folder=folder, folder_name=Path(folder).name or "Files",
                            markdown=markdown, text=text, cut=cut, cut_h=human_size(VIEW_MAX), size_h=human_size(st.st_size),
                            mtime_text=modified.strftime("%b %d, %Y %H:%M"), mtime_iso=modified.isoformat(timespec="minutes"),
-                           body=Markup(MARKDOWN.render(text, {"folder": folder})) if markdown else None)
+                           body=Markup(MARKDOWN.render(text, {"folder": folder, "subtitle_exts": subtitle_exts})) if markdown else None)
 
 
 @app.route("/video-info")

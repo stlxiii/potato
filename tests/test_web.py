@@ -1,4 +1,4 @@
-"""The web app's side of renaming, viewing .md and .txt files, and naming a subtitle like its video.
+"""The web app's side of renaming, viewing .md and .txt files, and naming a subtitle like another file.
 Requests go through Flask's test client, signed in as the dev copy is (POTATO_DEV)."""
 import os
 import threading
@@ -10,6 +10,7 @@ os.environ["POTATO_DEV"] = "1"  # read when app is imported: no password, as on 
 
 import app  # noqa: E402
 import db  # noqa: E402
+import settings  # noqa: E402
 import worker  # noqa: E402
 
 XHR = {"X-Requested-With": "XMLHttpRequest"}
@@ -177,50 +178,64 @@ def test_request_from_another_site_is_refused(web):
     assert answer.status_code == 403
 
 
-# ---- Naming a subtitle like its video ---------------------------------------------------
+# ---- Naming a subtitle like another file ------------------------------------------------
 
-@pytest.mark.parametrize("sub, expected", [
-    ("English.srt", "Film (2020).en.srt"), ("2_English.srt", "Film (2020).en.srt"), ("en.srt", "Film (2020).en.srt"),
-    ("Film.2020.eng.forced.srt", "Film (2020).eng.forced.srt"), ("x.pt-BR.srt", "Film (2020).pt-BR.srt"),
-    ("x.fr.sdh.ass", "Film (2020).fr.sdh.ass"), ("Film.2020.1080p.WEB-DL.srt", "Film (2020).srt"),
-    ("Show.S01E01.WEB.DL.srt", "Film (2020).srt"), ("x.Français.srt", "Film (2020).fr.srt"), ("subs.vtt", "Film (2020).vtt"),
+@pytest.mark.parametrize("sub, kept", [
+    ("English.srt", ".en.srt"), ("2_English.srt", ".en.srt"), ("en.srt", ".en.srt"),
+    ("Film.2020.eng.forced.srt", ".eng.forced.srt"), ("x.pt-BR.srt", ".pt-BR.srt"), ("x.fr.sdh.ass", ".fr.sdh.ass"),
+    ("Film.2020.1080p.WEB-DL.srt", ".srt"), ("Show.S01E01.WEB.DL.srt", ".srt"), ("x.Français.srt", ".fr.srt"),
+    ("subs.vtt", ".vtt"), ("subs.SRT", ".SRT"),
 ])
-def test_suggested_subtitle_names(sub, expected):
-    items = [{"name": "Film (2020).mkv", "is_dir": False, "hidden": False, "deleted": False, "kind": "video", "removable": True},
-             {"name": sub, "is_dir": False, "hidden": False, "deleted": False, "kind": "text", "removable": True}]
-    app.subtitle_names(items)
-    assert items[1]["match_name"] == expected
+def test_what_a_subtitle_keeps_when_renamed(sub, kept):
+    assert app.subtitle_suffix(sub) == kept
 
 
 def folder_page(web, rel):
     return web.client.get("/", query_string={"path": rel}).get_data(as_text=True)
 
 
-def test_offered_with_one_video_and_one_subtitle_whatever_else_is_there(web):
-    for name in ("Film (2020).mkv", "English.srt", "poster.jpg", "fanart.jpg", "movie.nfo", ".hidden.srt"):
+def test_every_subtitle_is_marked_and_nothing_else(web):
+    for name in ("Film.mkv", "Part 2.mkv", "English.srt", "French.SRT", "poster.jpg", "notes.txt", "movie.nfo"):
         put(web, f"Film/{name}", b"x")
-    (web.root / "Film/Extras").mkdir()
-    put(web, "Film/Extras/other.srt", b"x")
-    assert 'data-match="Film (2020).en.srt"' in folder_page(web, "Film")
+    (web.root / "Film/Folder.srt").mkdir()
+    html = folder_page(web, "Film")
+    assert html.count('data-subtitle="') == 2
+    assert 'data-subtitle=".en.srt"' in html and 'data-subtitle=".fr.SRT"' in html
 
 
-def test_not_offered_with_two_subtitles_or_two_videos_or_a_matching_name(web):
-    for name in ("Film.mkv", "English.srt", "French.srt"):
-        put(web, f"Two subs/{name}", b"x")
-    for name in ("Part 1.mkv", "Part 2.mkv", "English.srt"):
-        put(web, f"Two videos/{name}", b"x")
-    for name in ("Film.mkv", "Film.srt"):
-        put(web, f"Matching/{name}", b"x")
-    for folder in ("Two subs", "Two videos", "Matching"):
-        assert "data-match=" not in folder_page(web, folder), folder
+# ---- Which files count as subtitles -----------------------------------------------------
+
+def save_options(web, **fields):
+    return web.client.post("/options", data=fields, headers=XHR)
 
 
-def test_a_subtitle_in_the_trash_does_not_count(web):
-    for name in ("Film.mkv", "English.srt", "Old.srt"):
-        put(web, f"Film/{name}", b"x")
-    st = (web.root / "Film/Old.srt").stat()
-    db.mark("Film/Old.srt", False, st.st_size, int(st.st_mtime), 3600)
-    assert 'data-match="Film.en.srt"' in folder_page(web, "Film")
+def test_your_own_subtitle_extensions(web):
+    put(web, "Film/Film.sup", b"text")
+    put(web, "Film/Film.srt", b"text")
+    assert view(web, "Film/Film.sup").status_code == 302
+    assert save_options(web, subtitle_exts=" .SUP, *.ass  sup").status_code == 200
+    assert settings.get("subtitle_exts") == "sup, ass"
+    html = folder_page(web, "Film")
+    assert 'data-subtitle=".sup"' in html and 'data-subtitle=".srt"' not in html
+    assert view(web, "Film/Film.sup").status_code == 200
+    assert view(web, "Film/Film.srt").status_code == 302  # no longer a subtitle, so not shown
+    default = settings.BY_KEY["subtitle_exts"].default
+    assert save_options(web, subtitle_exts=default).status_code == 200
+    assert view(web, "Film/Film.srt").status_code == 200
+
+
+@pytest.mark.parametrize("raw", ["", " , ", "mkv", "srt, MP4", "s/rt", "a.b", "x" * 13, "é",
+                                 ",".join(f"e{n}" for n in range(41))])
+def test_extensions_that_are_refused(web, raw):
+    answer = save_options(web, subtitle_exts=raw)
+    assert answer.status_code == 400 and answer.get_json()["error"]
+    assert settings.subtitle_exts() == set(app.media.SUBTITLE_EXTS)
+
+
+def test_the_variable_decides_the_extensions(web, monkeypatch):
+    monkeypatch.setenv("POTATO_SUBTITLE_EXTS", "sup")
+    assert save_options(web, subtitle_exts="srt").get_json()["changed"] == 0
+    assert settings.subtitle_exts() == {".sup"}
 
 
 # ---- Sign-in cookie ---------------------------------------------------------------------

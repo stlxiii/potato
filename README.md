@@ -212,6 +212,7 @@ then appears greyed out.
 | Sort by size with sizes: turning sizes on sorts by Largest, turning them off sorts by name (on the device that does it) | `POTATO_SIZES_SORT` (`1` or `0`) | on |
 | Stay signed in for | `POTATO_SESSION_DAYS` | `30` days |
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
+| Subtitle files: the extensions that count as subtitles | `POTATO_SUBTITLE_EXTS` (like `srt, ass, vtt`) | `srt, ass, ssa, vtt, smi, sub` |
 | Detect mode: look through the folders for the problems turned on below, the same as the magnifier button | `POTATO_DETECT` (`1` or `0`) | off |
 | Subtitles without a video: a subtitle whose name matches no video in its folder | `POTATO_DETECT_SUBTITLES` (`1` or `0`) | off |
 | Partial downloads: files whose name ends in `.part` | `POTATO_DETECT_PARTIAL` (`1` or `0`) | off |
@@ -242,10 +243,13 @@ Other variables:
 - **Rename** changes a name within its folder. It never replaces another item: if the name is
   taken, potato says so. Something being copied, moved or shrunk can be renamed once that's done;
   videos waiting in the potato queue follow the new name.
-- **Name like the video:** in a folder with one video and one subtitle file (posters and other
-  files don't count), the subtitle's ⋯ menu offers to rename it after the video, so Plex finds it. A language or flag in its name is kept
-  (`English.srt` becomes `Movie (2020).en.srt`), and you see the new name before it's changed.
-- **`.txt`, `.md` and subtitle files** (`.srt`, `.ass`, `.ssa`, `.vtt`, `.smi`, `.sub`) open when you
+- **Rename like…** in a subtitle's ⋯ menu gives it the name of another file in the folder, so Plex finds
+  it. Pick the file from a list, videos first; potato starts with the same episode when it finds one. A
+  language or flag in the subtitle's name is kept (`English.srt` becomes `Movie (2020).en.srt`), and you
+  see the new name, and can change it, before anything is renamed.
+- **Subtitle files** are the ones ending in `.srt`, `.ass`, `.ssa`, `.vtt`, `.smi` or `.sub`. Change the
+  list in Options, under Subtitles.
+- **`.txt`, `.md` and subtitle files** open when you
   tap them: text and subtitles as they are, Markdown formatted. Potato doesn't offer other files for
   opening or download. Links in a Markdown file to other files potato can show open those; pictures show their description instead, and HTML in the
   file is shown as text, never run.
@@ -352,7 +356,7 @@ python3 -m venv .venv
 
 The tests cover the code that replaces and deletes files: shrinking, the swap with the original,
 recovering after a restart, the trash, renaming, and `check_delete_isolation.py`. Also the lean
-skip, showing `.md`, `.txt` and subtitle files, and naming subtitles like their video. The first tests came
+skip, showing `.md`, `.txt` and subtitle files, and naming subtitles like another file. The first tests came
 from [klppl/potatoes](https://github.com/klppl/potatoes), a fork of potato.
 
 ## License

@@ -5,10 +5,12 @@ value saved from the dialog (in the database) applies, or else the default. Valu
 from the database each time, so the web app and the worker see a change at once.
 """
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
 import db
+import media
 import presets
 
 # The CPUs this container may use (all of the server's, unless Docker limits them).
@@ -49,11 +51,34 @@ def parse_cpus(raw: str) -> str:
     return cpu_text(cpus)
 
 
+MAX_EXTENSIONS = 40
+
+
+def parse_extensions(raw: str) -> str:
+    """A list of file extensions like srt, .ass or *.VTT in its tidy form (srt, ass, vtt), or ValueError."""
+    found = []
+    for part in re.split(r"[\s,;]+", str(raw).strip().lower()):
+        ext = part.removeprefix("*").removeprefix(".")
+        if not ext:
+            continue
+        if not re.fullmatch(r"[a-z0-9_-]{1,12}", ext):
+            raise ValueError(f"Subtitle extensions: “{part[:20]}” isn't a file extension like srt")
+        if "." + ext in media.VIDEO_EXTS:
+            raise ValueError(f"Subtitle extensions: {ext} is a video")
+        if ext not in found:
+            found.append(ext)
+    if not found:
+        raise ValueError("Subtitle extensions: add at least one, or reset the list")
+    if len(found) > MAX_EXTENSIONS:
+        raise ValueError(f"Subtitle extensions: use up to {MAX_EXTENSIONS}")
+    return ", ".join(found)
+
+
 @dataclass(frozen=True)
 class Option:
     key: str
     env: str
-    kind: str          # "number", "switch", "choice", "cpus", "preset" or "time"
+    kind: str          # "number", "switch", "choice", "cpus", "preset", "time" or "extensions"
     default: float | bool | str
     label: str
     help: str
@@ -62,7 +87,7 @@ class Option:
     maximum: float = 0
     step: float = 1
     choices: tuple = ()          # (value, label) pairs, for "choice"
-    section: str = "general"     # "general", "detect" or "potato": the dialog's tab
+    section: str = "general"     # "general", "subtitles", "detect" or "potato": the dialog's tab
     group: str = ""              # a heading inside the tab, shown above the first option that has it
 
 
@@ -84,6 +109,9 @@ OPTIONS = [
            "How long a sign-in lasts on each device.", "days", 1, 365, 1, group="Sign-in and history"),
     Option("history_days", "POTATO_HISTORY_DAYS", "number", 30, "Keep history for",
            "How long the Log page and the lists of finished jobs keep their entries.", "days", 1, 365, 1),
+    Option("subtitle_exts", "POTATO_SUBTITLE_EXTS", "extensions", ", ".join(e[1:] for e in media.SUBTITLE_EXTS),
+           "Subtitle files", "Files ending in these count as subtitles: their ⋯ menu has Rename like…, they open "
+           "as text when you tap them, and detect mode looks for a video that goes with them.", section="subtitles"),
     Option("detect", "POTATO_DETECT", "switch", False, "Detect mode",
            "Looks through the folders slowly, at the lowest priority, for the problems turned on below, "
            "and highlights them in yellow. The folder on screen goes first. It reads every folder, which "
@@ -147,6 +175,8 @@ def parse(option: Option, raw) -> float | bool:
         raise ValueError(f"{option.label}: use " + ", ".join(values[:-1]) + " or " + values[-1])
     if option.kind == "cpus":
         return parse_cpus(raw)
+    if option.kind == "extensions":
+        return parse_extensions(raw)
     if option.kind == "time":
         hour, colon, minute = str(raw).strip().partition(":")
         if colon and hour.isdigit() and minute.isdigit() and int(hour) < 24 and int(minute) < 60 and len(minute) == 2:
@@ -228,12 +258,17 @@ def shown(option: Option, value) -> str:
         return dict(option.choices).get(value, value)
     if option.kind == "cpus":
         return value or "all"
-    if option.kind == "time":
+    if option.kind in ("time", "extensions"):
         return value
     if option.kind == "preset":
         found = presets.find(value)
         return found["name"] if found else value
     return f"{value:g} {option.unit}".strip()
+
+
+def subtitle_exts() -> frozenset[str]:
+    """The extensions that make a file a subtitle, with their dot, in lower case."""
+    return frozenset("." + ext for ext in get("subtitle_exts").split(", "))
 
 
 def shrink_cpus() -> set[int] | None:

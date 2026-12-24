@@ -45,6 +45,7 @@
     <symbol id="i-potato" viewBox="0 0 24 24"><g transform="rotate(-24 12 12)"><ellipse cx="12" cy="12" rx="9.6" ry="6.6"/><path d="M7.4 12.6h.01M11.6 9.4h.01M16.2 11.4h.01M12.4 14.8h.01"/></g></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
     <symbol id="i-rename" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+    <symbol id="i-subtitles" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h5M15.5 15H17M7 11.5h2M12.5 11.5H17"/></symbol>
     <symbol id="i-view" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   </svg>
 
@@ -119,7 +120,7 @@
           data-kind="{{ item.kind }}" data-size="{{ item.size }}" data-size-h="{{ item.size_h }}" data-mtime="{{ item.mtime }}"
           data-hidden="{{ 1 if item.hidden else 0 }}" data-deleted="{{ 1 if item.deleted else 0 }}" data-own-mark="{{ 1 if item.own_mark else 0 }}"
           data-removable="{{ 1 if item.removable else 0 }}" data-shrinkable="{{ 1 if item.shrinkable else 0 }}" data-mounted="{{ item.mounted }}"
-          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"{% if item.flags %} data-flags="{{ item.flags | join('\n') }}"{% endif %}{% if item.viewable %} data-view="{{ url_for('view', path=item.rel) }}"{% endif %}{% if item.match_name %} data-match="{{ item.match_name }}" data-match-video="{{ item.match_video }}"{% endif %}>
+          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"{% if item.flags %} data-flags="{{ item.flags | join('\n') }}"{% endif %}{% if item.viewable %} data-view="{{ url_for('view', path=item.rel) }}"{% endif %}{% if item.subtitle %} data-subtitle="{{ item.subtitle }}"{% endif %}>
         {% if item.is_dir %}
         <a class="row-main" href="{{ url_for('index', path=item.rel) }}">
         {% elif item.viewable %}
@@ -167,8 +168,8 @@
       <ul class="flags" id="sheet-flags" hidden></ul>
       <div class="stack">
         <a class="btn" id="sheet-view" href="#"><svg class="i"><use href="#i-view"/></svg>View</a>
-        <button class="btn" type="button" id="sheet-match"><svg class="i"><use href="#i-video"/></svg>Name like the video…</button>
         <button class="btn" type="button" id="sheet-rename"><svg class="i"><use href="#i-rename"/></svg>Rename…</button>
+        <button class="btn" type="button" id="sheet-like"><svg class="i"><use href="#i-subtitles"/></svg>Rename like…</button>
         <button class="btn" type="button" id="sheet-copy"><svg class="i"><use href="#i-copy"/></svg>Copy to…</button>
         <button class="btn" type="button" id="sheet-move"><svg class="i"><use href="#i-move"/></svg>Move to…</button>
         <button class="btn" type="button" id="sheet-potato"><svg class="i"><use href="#i-potato"/></svg>Potato: shrink…</button>
@@ -285,13 +286,13 @@
       <div class="opts-head">
         <h2>Options</h2>
         <div class="tabs" role="tablist">
-          {% for section, title in [('general', 'General'), ('detect', 'Detect'), ('potato', 'Potato')] %}
+          {% for section, title in [('general', 'General'), ('subtitles', 'Subtitles'), ('detect', 'Detect'), ('potato', 'Potato')] %}
           <button type="button" role="tab" class="tab s-{{ section }}" data-tab="{{ section }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{% if section != 'general' %}<svg class="i"><use href="#i-{{ section }}"/></svg>{% endif %}{{ title }}</button>
           {% endfor %}
         </div>
       </div>
       <div class="opts-body">
-      {% for section in ['general', 'detect', 'potato'] %}
+      {% for section in ['general', 'subtitles', 'detect', 'potato'] %}
       <section class="opt-tab" data-tab="{{ section }}" role="tabpanel"{% if not loop.first %} hidden{% endif %}>
       {% for entry in options if entry.option.section == section %}{% set o = entry.option %}{% set locked = entry.source == 'env' %}
       {% if o.group %}<h3 class="opt-group">{{ o.group }}</h3>{% endif %}
@@ -308,6 +309,18 @@
         {% elif o.kind == 'cpus' %}
         <label class="numopt wide"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
           <span class="num"><input type="text" name="{{ o.key }}" value="{{ entry.value }}" placeholder="All {{ cpu_count }}" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" class="cpus"{% if locked %} disabled{% endif %}></span></label>
+        {% elif o.kind == 'extensions' %}
+        <div class="exts" id="exts" data-value="{{ entry.value }}" data-default="{{ o.default }}"{% if locked %} data-locked{% endif %}>
+          <b>{{ o.label }}</b><small>{{ o.help }}</small>
+          <input type="hidden" name="{{ o.key }}" value="{{ entry.value }}"{% if locked %} disabled{% endif %}>
+          <ul id="ext-list"></ul>
+          {% if not locked %}
+          <div class="ext-add"><input type="text" id="ext-new" maxlength="200" placeholder="Add, like srt" aria-label="Extension to add" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+            <button class="btn" type="button" id="ext-add"><svg class="i"><use href="#i-plus"/></svg>Add</button></div>
+          <p class="note err" id="ext-error" hidden></p>
+          <button class="btn" type="button" id="ext-reset"><svg class="i"><use href="#i-restore"/></svg>Reset to default</button>
+          {% endif %}
+        </div>
         {% elif o.kind == 'time' %}
         <label class="numopt"><span><b>{{ o.label }}</b><small>{{ o.help }}</small></span>
           <span class="num"><input type="time" name="{{ o.key }}" value="{{ entry.value }}" step="60" required class="time"{% if locked %} disabled{% endif %}></span></label>
@@ -409,7 +422,8 @@
   <dialog id="rename" tabindex="-1">
     <form class="dlg" id="rename-form" novalidate>
       <h2 id="rename-title">Rename</h2>
-      <input type="text" name="name" required maxlength="255" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+      <label class="like" id="rename-like" hidden><span>Name it like</span><select id="rename-model"></select></label>
+      <input type="text" name="name" aria-label="New name" required maxlength="255" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
       <p class="note" id="rename-note" hidden></p>
       <p class="note err" id="rename-error" hidden></p>
       <div class="row2">
@@ -548,12 +562,12 @@
       $('#sheet-view').hidden = !row.dataset.view;
       if (row.dataset.view) $('#sheet-view').href = row.dataset.view;
       $('#sheet-delete').hidden = $('#sheet-rename').hidden = deleted || READ_ONLY;
-      $('#sheet-match').hidden = deleted || READ_ONLY || !row.dataset.match;
+      $('#sheet-like').hidden = deleted || READ_ONLY || !row.dataset.subtitle || !modelsFor(row).length;
       $('#sheet-copy').hidden = deleted || READ_ONLY; $('#sheet-move').hidden = deleted || READ_ONLY;
       $('#sheet-potato').hidden = deleted || READ_ONLY || !(dir || row.dataset.kind === 'video');
       $('#sheet-restore').hidden = !own;
       const removable = row.dataset.removable === '1', shrinkable = row.dataset.shrinkable === '1';
-      $('#sheet-delete').disabled = $('#sheet-move').disabled = $('#sheet-rename').disabled = !removable;
+      $('#sheet-delete').disabled = $('#sheet-move').disabled = $('#sheet-rename').disabled = $('#sheet-like').disabled = !removable;
       $('#sheet-potato').disabled = !shrinkable;
       let why = '';
       if (deleted) why = purgeText(row) + (own ? '' : '. Restore that folder to get it back.');
@@ -577,35 +591,74 @@
     $('#sheet-potato').addEventListener('click', () => { sheet.close(); openPotato([current]); });
     $('#sheet-restore').addEventListener('click', () => { sheet.close(); restore(current); });
     $('#sheet-rename').addEventListener('click', () => { sheet.close(); openRename(current); });
-    $('#sheet-match').addEventListener('click', () => { sheet.close(); openRename(current, current.dataset.match); });
+    $('#sheet-like').addEventListener('click', () => { sheet.close(); openRename(current, true); });
 
     // Rename: the worker does it while the request waits, then the folder reloads.
     const renameDlg = $('#rename'), renameForm = $('#rename-form'), renameErr = $('#rename-error'), renameGo = $('#rename-go');
     const renameField = renameForm.elements.name;
     let renameRow = null;
     const extOf = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i).toLowerCase() : ''; };
-    let renameHint = '';
+    // Rename like…: a subtitle takes the name of another file in the folder (not a subtitle), and
+    // keeps its language, flags and extension (data-subtitle), so Plex pairs it with its video.
+    const likeBox = $('#rename-like'), likeSelect = $('#rename-model');
+    let models = [];  // the files offered while the dialog is in this mode, videos first
+    const stemOf = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) : name; };
+    const likeName = (row, model) => stemOf(model.dataset.name) + row.dataset.subtitle;
+    const modelsFor = (row) => rows
+      .filter((r) => r.dataset.dir === '0' && !r.dataset.subtitle && r.dataset.deleted !== '1' && !r.dataset.name.startsWith('.'))
+      .sort((a, b) => (b.dataset.kind === 'video') - (a.dataset.kind === 'video')
+        || a.dataset.name.localeCompare(b.dataset.name, undefined, { numeric: true }));
+    // S01E02 or 1x02 in a name, to pick the right episode at first.
+    const episodeOf = (name) => {
+      const m = /s(\d{1,3})[ ._-]?e(\d{1,4})/i.exec(name) || /(?:^|[^\da-z])(\d{1,2})x(\d{2,3})(?!\d)/i.exec(name);
+      return m ? Number(m[1]) + 'x' + Number(m[2]) : '';
+    };
+    const bestModel = (row) => {
+      const name = row.dataset.name.toLowerCase(), episode = episodeOf(name);
+      const best = models.find((m) => name.startsWith(stemOf(m.dataset.name).toLowerCase() + '.'))
+        || (episode && models.find((m) => episodeOf(m.dataset.name) === episode)) || models[0];
+      return models.indexOf(best);
+    };
+    const fillLike = () => { renameField.value = likeName(renameRow, models[likeSelect.value]); renameErr.hidden = true; renameCheck(); };
+    likeSelect.addEventListener('change', fillLike);
     const renameCheck = () => {
       // A file whose type changes may stop opening in the apps that use it: say so.
       const row = renameRow, before = extOf(row.dataset.name), after = extOf(renameField.value.trim());
       const note = $('#rename-note');
-      const matching = renameHint && renameField.value.trim() === row.dataset.match;
-      note.hidden = !matching && (row.dataset.dir === '1' || before === after);
-      note.textContent = matching ? renameHint : after ? `The file type changes from “${before || 'none'}” to “${after}”.` : `The name no longer ends in “${before}”.`;
+      const name = renameField.value.trim(), model = models[likeSelect.value];
+      let like = '';
+      if (model && name === likeName(row, model)) {
+        like = name === row.dataset.name ? 'It already has this name.'
+          : `Ends in “${row.dataset.subtitle}”. ` + (model.dataset.kind === 'video' ? 'Named like the video, so Plex finds it.' : 'Named like the file above.');
+      }
+      note.hidden = !like && (row.dataset.dir === '1' || before === after);
+      note.textContent = like || (after ? `The file type changes from “${before || 'none'}” to “${after}”.` : `The name no longer ends in “${before}”.`);
     };
-    const openRename = (row, suggested) => {
+    const openRename = (row, like = false) => {
       renameRow = row;
       const name = row.dataset.name, dir = row.dataset.dir === '1';
       $('#rename-title').textContent = `Rename “${name}”`;
-      renameField.value = suggested || name;
-      renameHint = suggested ? `Named like “${row.dataset.matchVideo}”, so Plex finds it.` : '';
+      models = like ? modelsFor(row) : [];
+      likeBox.hidden = !like;
+      const group = (label, video) => {
+        const g = Object.assign(document.createElement('optgroup'), { label });
+        models.forEach((m, i) => { if ((m.dataset.kind === 'video') === video) g.append(new Option(m.dataset.name, i)); });
+        return g;
+      };
+      likeSelect.replaceChildren(...[group('Videos', true), group('Other files', false)].filter((g) => g.children.length));
       renameErr.hidden = true; renameGo.disabled = false;
+      if (like) {
+        // The name is ready to use, so no keyboard until the field is tapped.
+        likeSelect.value = bestModel(row); fillLike();
+        renameDlg.showModal(); renameDlg.focus();
+        return;
+      }
+      renameField.value = name;
       renameCheck();
       renameDlg.showModal();
       renameField.focus();
-      // The name without its extension is selected, ready to type over (not a suggested one: it's ready).
-      if (suggested) renameField.setSelectionRange(renameField.value.length, renameField.value.length);
-      else renameField.setSelectionRange(0, name.length - (dir ? '' : extOf(name)).length);
+      // The name without its extension is selected, ready to type over.
+      renameField.setSelectionRange(0, name.length - (dir ? '' : extOf(name)).length);
     };
     renameField.addEventListener('input', () => { renameErr.hidden = true; renameCheck(); });
     renameForm.addEventListener('submit', async (e) => {
@@ -1180,7 +1233,7 @@
     // Options: saved on the server, then the page reloads so everything follows the new values.
     // Options set by an environment variable are disabled and not sent.
     const optDlg = $('#options'), optForm = $('#options-form'), optErr = $('#options-error');
-    // Tabs: General, Detect and Potato. The last one used opens again.
+    // Tabs: General, Subtitles, Detect and Potato. The last one used opens again.
     const optTabs = [...optForm.querySelectorAll('.tab')], optPanels = [...optForm.querySelectorAll('.opt-tab')];
     const showTab = (name) => {
       if (!optTabs.some((t) => t.dataset.tab === name)) name = 'general';
@@ -1191,13 +1244,48 @@
     };
     optTabs.forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
     $('#options-btn').addEventListener('click', () => {
-      optForm.reset(); optErr.hidden = true;
+      optForm.reset(); optErr.hidden = true; resetExts();
       let tab = 'general';
       try { tab = sessionStorage.getItem('potato.optTab') || tab; } catch {}
       showTab(tab); optDlg.showModal(); optDlg.focus();
     });
+    // Subtitles: the extensions as a list to add to and take from, sent as one field when Options is saved.
+    const extBox = $('#exts'), extField = $('#exts input[type=hidden]'), extNew = $('#ext-new'), extErr = $('#ext-error');
+    const VIDEO_EXTS = {{ video_exts | tojson }}, extsIn = (text) => text.split(/[\s,;]+/).filter(Boolean);
+    const setExts = (exts) => {
+      extField.value = exts.join(', ');
+      $('#ext-list').replaceChildren(...exts.map((ext) => {
+        const li = document.createElement('li');
+        li.append('.' + ext);
+        if (extNew) {
+          const b = Object.assign(document.createElement('button'), { type: 'button', textContent: '✕' });
+          b.setAttribute('aria-label', 'Remove .' + ext);
+          b.addEventListener('click', () => { extErr.hidden = true; setExts(exts.filter((x) => x !== ext)); });
+          li.append(b);
+        }
+        return li;
+      }));
+    };
+    const resetExts = () => { setExts(extsIn(extBox.dataset.value)); if (extNew) { extNew.value = ''; extErr.hidden = true; } };
+    // Adds what's typed (one or several); false, with the reason, when it can't be used.
+    const addExts = () => {
+      const fresh = extsIn(extNew.value.toLowerCase()).map((x) => x.replace(/^\*?\.?/, '')).filter(Boolean);
+      const wrong = fresh.find((x) => !/^[a-z0-9_-]{1,12}$/.test(x)), video = fresh.find((x) => VIDEO_EXTS.includes(x));
+      extErr.hidden = !wrong && !video;
+      if (wrong || video) { extErr.textContent = wrong ? `“${wrong}” isn’t a file extension like srt.` : `“${video}” is a video.`; return false; }
+      setExts([...new Set([...extsIn(extField.value), ...fresh])]);
+      extNew.value = '';
+      return true;
+    };
+    if (extNew) {
+      $('#ext-add').addEventListener('click', () => { addExts(); });
+      extNew.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addExts(); } });
+      $('#ext-reset').addEventListener('click', () => { extNew.value = ''; extErr.hidden = true; setExts(extsIn(extBox.dataset.default)); });
+    }
     optForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (extNew && !addExts()) { showTab('subtitles'); extNew.focus(); return; }  // typed, but not added yet
+      if (extNew && !extField.value) { showTab('subtitles'); extErr.textContent = 'Add at least one, or reset the list.'; extErr.hidden = false; return; }
       const bad = [...optForm.querySelectorAll('input[type=number]:enabled, input[type=time]:enabled')].find((i) => !i.checkValidity());
       if (bad) {
         const label = bad.closest('.opt').querySelector('b').textContent;
