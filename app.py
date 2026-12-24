@@ -515,7 +515,8 @@ def login():
             note(f"wrong password: {ip}")
             time.sleep(1)
             error, status = "Wrong password.", 401
-    return render_template("login.html", configured=bool(PASSWORD), error=error, next=next_url), status
+    return render_template("login.html", configured=bool(PASSWORD), error=error, next=next_url,
+                           tap_to_type=settings.get("tap_to_type")), status
 
 
 @app.route("/logout", methods=["POST"])
@@ -604,7 +605,7 @@ def index():
                                writable=writable, trash_count=len(marks),
                                read_only=read_only(), options=options, sizes_ready=sizes is not None,
                                show_sizes=show_sizes, sizes_locked=size_option["source"] == "env",
-                               sizes_sort=settings.get("sizes_sort"),
+                               sizes_sort=settings.get("sizes_sort"), tap_to_type=settings.get("tap_to_type"),
                                detect_on=detect_on, detect_checks=bool(checks),
                                detect_locked=next(o for o in options if o["option"].key == "detect")["source"] == "env",
                                jobs_active=any(j["status"] in db.JOB_ACTIVE for j in db.jobs_view(0)),

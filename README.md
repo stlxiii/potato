@@ -212,6 +212,7 @@ then appears greyed out.
 | Sort by size with sizes: turning sizes on sorts by Largest, turning them off sorts by name (on the device that does it) | `POTATO_SIZES_SORT` (`1` or `0`) | on |
 | Stay signed in for | `POTATO_SESSION_DAYS` | `30` days |
 | Keep history for: the Log page and finished jobs | `POTATO_HISTORY_DAYS` | `30` days |
+| Keyboard only when you tap: text boxes wait for a tap instead of taking the cursor, so an iPad's or phone's keyboard doesn't pop up by itself | `POTATO_TAP_TO_TYPE` (`1` or `0`) | on |
 | Subtitle files: the extensions that count as subtitles | `POTATO_SUBTITLE_EXTS` (like `srt, ass, vtt`) | `srt, ass, ssa, vtt, smi, sub` |
 | Detect mode: look through the folders for the problems turned on below, the same as the magnifier button | `POTATO_DETECT` (`1` or `0`) | off |
 | Subtitles without a video: a subtitle whose name matches no video in its folder | `POTATO_DETECT_SUBTITLES` (`1` or `0`) | off |
@@ -281,7 +282,7 @@ Other variables:
   folders with a video but no file named like `poster.*`, or folders with a video not named like
   `* (????)` (no year at the end).
 - **Filters** shows hidden files and items in the trash, and with detect mode on can show only the
-  folders with things to fix (files always show).
+  things to fix.
 - **Log** shows everything potato did: deletes, shrinks, copies, sign-ins and errors.
 
 ## How potato keeps your files safe

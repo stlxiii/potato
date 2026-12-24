@@ -109,6 +109,10 @@ OPTIONS = [
            "How long a sign-in lasts on each device.", "days", 1, 365, 1, group="Sign-in and history"),
     Option("history_days", "POTATO_HISTORY_DAYS", "number", 30, "Keep history for",
            "How long the Log page and the lists of finished jobs keep their entries.", "days", 1, 365, 1),
+    Option("tap_to_type", "POTATO_TAP_TO_TYPE", "switch", True, "Keyboard only when you tap",
+           "Text boxes wait for a tap instead of taking the cursor when a dialog opens, so an iPad's or "
+           "phone's keyboard doesn't pop up by itself. Turn it off to type right away on a computer. "
+           "For every device.", group="Typing"),
     Option("subtitle_exts", "POTATO_SUBTITLE_EXTS", "extensions", ", ".join(e[1:] for e in media.SUBTITLE_EXTS),
            "Subtitle files", "Files ending in these count as subtitles: their ⋯ menu has Rename like…, they open "
            "as text when you tap them, and detect mode looks for a video that goes with them.", section="subtitles"),

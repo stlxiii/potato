@@ -28,7 +28,7 @@
         <input type="hidden" name="next" value="{{ next }}">
         <input type="text" name="username" value="potato" autocomplete="username" hidden>
         <label class="sr" for="password">Password</label>
-        <input id="password" type="password" name="password" placeholder="Password" autocomplete="current-password" required autofocus>
+        <input id="password" type="password" name="password" placeholder="Password" autocomplete="current-password" required{% if not tap_to_type %} autofocus{% endif %}>
         <button class="btn primary" type="submit">Sign in</button>
       {% endif %}
     </form>
