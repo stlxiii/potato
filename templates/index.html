@@ -563,6 +563,25 @@
         Object.assign(document.createElement('dt'), { textContent: s.label }),
         Object.assign(document.createElement('dd'), { textContent: s.text })]));
     };
+    // Whether a file is text: the server looks inside it when it's tapped or its sheet opens, once
+    // until the page reloads. Files whose name says they aren't text have no data-view.
+    const textSeen = new Map();
+    const isText = (row) => {
+      const rel = row.dataset.rel;
+      if (!textSeen.has(rel)) {
+        textSeen.set(rel, fetch({{ url_for('view_check') | tojson }} + '?' + new URLSearchParams({ path: rel }), { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+          .then((res) => { if (res.status === 401) location.reload(); return res.json(); }).then((d) => d.text === true)
+          .catch(() => { textSeen.delete(rel); return false; }));
+      }
+      return textSeen.get(rel);
+    };
+    // Tapping a text file opens it; tapping any other file does nothing.
+    list.addEventListener('click', async (e) => {
+      const link = e.target.closest('a.row-main'), row = link && link.closest('.row');
+      if (!row || !row.dataset.view || selecting || e.defaultPrevented) return;
+      e.preventDefault();
+      if (await isText(row) && !selecting) location.href = row.dataset.view;
+    });
     const openSheet = (row) => {
       current = row;
       const dir = row.dataset.dir === '1', deleted = row.dataset.deleted === '1', own = row.dataset.ownMark === '1';
@@ -571,8 +590,12 @@
       const icon = $('#sheet-icon');
       icon.className = 'ficon k-' + row.dataset.kind;
       icon.querySelector('use').setAttribute('href', '#i-' + row.dataset.kind);
-      $('#sheet-view').hidden = !row.dataset.view;
-      if (row.dataset.view) $('#sheet-view').href = row.dataset.view;
+      const viewBtn = $('#sheet-view');  // greyed out until potato knows the file is text
+      viewBtn.hidden = !row.dataset.view;
+      viewBtn.classList.add('off'); viewBtn.removeAttribute('href');
+      if (row.dataset.view) isText(row).then((yes) => {
+        if (yes && current === row) { viewBtn.classList.remove('off'); viewBtn.href = row.dataset.view; }
+      });
       $('#sheet-delete').hidden = $('#sheet-rename').hidden = deleted || READ_ONLY;
       $('#sheet-like').hidden = deleted || READ_ONLY || !row.dataset.subtitle || !modelsFor(row).length;
       $('#sheet-copy').hidden = deleted || READ_ONLY; $('#sheet-move').hidden = deleted || READ_ONLY;

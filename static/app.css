@@ -304,7 +304,7 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 @media (max-width: 520px) {
   .selacts .btn { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2px; padding: 6px 4px; font-size: 13px; }
 }
-.selacts .btn:disabled, .btn:disabled { opacity: .45; cursor: default; }
+.selacts .btn:disabled, .btn:disabled, .btn.off { opacity: .45; cursor: default; }
 .btn.danger-text { color: var(--danger); }
 .linkbtn { background: none; border: 0; padding: 8px; color: var(--accent); font-weight: 600; cursor: pointer; }
 @media (min-width: 760px) {
