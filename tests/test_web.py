@@ -151,6 +151,24 @@ def test_bad_names_are_refused_before_the_worker_is_asked(web, name, message):
     assert (web.root / "a.txt").read_bytes() == b"a"
 
 
+def test_a_taken_name_is_told_apart_so_the_page_can_offer_deleting_instead(web):
+    """Rename like…: only a real file that stays is a reason to delete the one being renamed."""
+    put(web, "English.srt", b"spare")
+    put(web, "Film.en.srt", b"right")
+    (web.root / "Folder.en.srt").mkdir()
+    os.symlink("English.srt", web.root / "Link.en.srt")
+    ask = lambda name: ask_rename(web, "English.srt", name, run_worker=False)
+    answer = ask("Film.en.srt")
+    assert answer.status_code == 400 and answer.json["taken"] is True
+    assert ask("Folder.en.srt").json["taken"] is False
+    assert ask("Link.en.srt").json["taken"] is False  # it leads to this very file
+    assert "taken" not in ask("a/b").json
+    db.mark("Film.en.srt", False, 5, int((web.root / "Film.en.srt").stat().st_mtime), 3600)
+    answer = ask("Film.en.srt")  # deleting this one as well would leave neither
+    assert "taken" not in answer.json and "in the trash" in answer.json["error"]
+    assert (web.root / "English.srt").read_bytes() == b"spare" and (web.root / "Film.en.srt").read_bytes() == b"right"
+
+
 def test_rename_refused_in_read_only_mode_and_for_the_trash(web):
     put(web, "a.txt", b"a")
     put(web, "Show/e1.mkv", b"e")

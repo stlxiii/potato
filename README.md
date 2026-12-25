@@ -247,7 +247,8 @@ Other variables:
 - **Rename like…** in a subtitle's ⋯ menu gives it the name of another file in the folder, so Plex finds
   it. Pick the file from a list, videos first; potato starts with the same episode when it finds one. A
   language or flag in the subtitle's name is kept (`English.srt` becomes `Movie (2020).en.srt`), and you
-  see the new name, and can change it, before anything is renamed.
+  see the new name, and can change it, before anything is renamed. If a file has that name already,
+  potato offers to delete the one you were renaming instead; the other stays as it is.
 - **Subtitle files** are the ones ending in `.srt`, `.ass`, `.ssa`, `.vtt`, `.smi` or `.sub`. Change the
   list in Options, under Subtitles.
 - **`.txt`, `.md` and subtitle files** open when you
