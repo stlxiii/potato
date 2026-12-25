@@ -40,6 +40,8 @@ FOCUS_FRESH = 120          # an opened page older than this is left to the backg
 LOOK_EVERY = 0.5           # how often a pass checks for a newly opened page or changed options
 
 PARTIAL = re.compile(r"\.part$", re.I)
+SEASON = re.compile(r"season (\d{1,2})(?!\d)", re.I)  # at the start of a folder's name
+EPISODE = re.compile(r"(?<![a-z0-9])s(\d{1,4})e\d", re.I)    # S02E05 in a file's name, for its season
 
 
 # A check looks at one folder at a time: find(files, subfolders, the folder's own name) gives the
@@ -67,6 +69,22 @@ def partial_files(files: list[str], dirs: list[str], name: str = "") -> dict[str
     return {name: "" for name in files if PARTIAL.search(name)}
 
 
+def wrong_season(files: list[str], dirs: list[str], name: str = "",
+                 exts=media.SUBTITLE_EXTS) -> dict[str, str]:
+    """In a folder called Season 2 (or Season 02, or Season 2 (2010)), videos and subtitles named for
+    another season, like S03E05. Names without an S00E00 number (2x05, 05 Title) are left alone."""
+    folder = SEASON.match(name)
+    if not folder:
+        return {}
+    kinds, season, found = media.VIDEO_EXTS.union(exts), int(folder[1]), {}
+    for f in files:
+        if os.path.splitext(f)[1].lower() in kinds:
+            named = {int(n) for n in EPISODE.findall(f)}
+            if named and season not in named:
+                found[f] = ""
+    return found
+
+
 @dataclass(frozen=True)
 class Check:
     option: str                                                    # its switch in Options ("" for your own)
@@ -82,6 +100,9 @@ CHECKS = {
                        "so Plex won’t pair them."),
     "partial": Check("detect_partial", partial_files,
                      "Partial download: the name ends in “.part”, so it may not have finished."),
+    "season": Check("detect_season", wrong_season,
+                    "Another season’s episode: the season in its name (like the 03 in S03E05) isn’t this "
+                    "folder’s."),
 }
 
 
@@ -129,13 +150,13 @@ def custom_check(row) -> Check:
     return Check("", find, message, f"{kind}:{label}", row["name"])
 
 
-def subtitle_check() -> Check:
-    """The subtitles check, with the extensions from Options → Subtitles. A list of your own is part of
-    what the check looks for, so changing it lists every folder again."""
-    check, exts = CHECKS["subtitles"], settings.subtitle_exts()
+def with_your_subtitles(check: Check) -> Check:
+    """A check that looks at subtitles, with the extensions from Options → Subtitles. A list of your own
+    is part of what the check looks for, so changing it lists every folder again."""
+    exts = settings.subtitle_exts()
     if exts == frozenset(media.SUBTITLE_EXTS):
         return check
-    return Check(check.option, lambda files, dirs, name: subtitles_without_video(files, dirs, name, exts),
+    return Check(check.option, lambda files, dirs, name: check.find(files, dirs, name, exts),
                  check.message, " ".join(sorted(exts)))
 
 
@@ -144,8 +165,9 @@ def active() -> dict[str, Check]:
     if not settings.get("detect"):
         return {}
     found = {cid: check for cid, check in sorted(CHECKS.items()) if settings.get(check.option)}
-    if "subtitles" in found:
-        found["subtitles"] = subtitle_check()
+    for cid in ("subtitles", "season"):
+        if cid in found:
+            found[cid] = with_your_subtitles(found[cid])
     for row in db.custom_checks():
         if row["enabled"]:
             found[f"custom-{row['id']}"] = custom_check(row)

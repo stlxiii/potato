@@ -217,6 +217,7 @@ then appears greyed out.
 | Detect mode: look through the folders for the problems turned on below, the same as the magnifier button | `POTATO_DETECT` (`1` or `0`) | off |
 | Subtitles without a video: a subtitle whose name matches no video in its folder | `POTATO_DETECT_SUBTITLES` (`1` or `0`) | off |
 | Partial downloads: files whose name ends in `.part` | `POTATO_DETECT_PARTIAL` (`1` or `0`) | off |
+| Episodes in the wrong season: videos and subtitles named for another season than their folder's, like `S03E05` in `Season 2` | `POTATO_DETECT_SEASON` (`1` or `0`) | off |
 | Default preset | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
 | Minimum saving: keep the original unless the new file is at least this much smaller (you can change it for one job) | `POTATO_SHRINK_MIN_SAVING` | `5` % |
 | Skip lean videos: leave a video alone when its video bitrate is under this for 1080p (scaled for other sizes; 0 tries every video) | `POTATO_SHRINK_LEAN_MBPS` | `1.5` Mb/s |
@@ -273,7 +274,8 @@ Other variables:
 - **The magnifier button** next to it turns on **detect mode**: a slow look through the folders, at the
   lowest priority, for things that need fixing. Pick what to look for in Options, under Detect (all
   off at first): subtitles that no video in their folder is named like (so Plex won't pair them),
-  and partial downloads (names ending in `.part`). Items with a problem turn yellow, and their sheet
+  partial downloads (names ending in `.part`), and episodes in the wrong season (`S03E05` in a
+  folder called `Season 2`; names without such a number are left alone). Items with a problem turn yellow, and their sheet
   says what's wrong; a folder with a problem somewhere inside turns lighter yellow, so you can
   follow it down. The folder on screen is looked at first. Items in the trash count as already
   gone. Detect mode only reads, never changes anything, but it does read every folder, which can
