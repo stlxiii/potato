@@ -99,10 +99,48 @@ def test_subtitles_are_shown_as_text(web):
     assert view(web, "Film/Film.sub").status_code == 302
 
 
+def check(web, rel: str) -> bool:
+    return web.client.get("/view/check", query_string={"path": rel}).get_json()["text"]
+
+
+@pytest.mark.parametrize("rel, data", [
+    ("Film.nfo", b"<movie><title>Film</title></movie>"), ("old.nfo", b"\xda\xc4\xc4\xbf \xb0\xb1\xb2 GROUP\r\n\x1a"),
+    ("noext", b"plain"), (".plexmatch", b"title: Show"), ("site.url", b"[InternetShortcut]\r\nURL=https://example.com\r\n"),
+    ("data.json", b"{}"), ("odd.whatever", "caf\u00e9".encode()), ("drawing.svg", b"<svg onload='alert(1)'/>"), ("empty", b""),
+])
+def test_any_text_file_can_be_read(web, rel, data):
+    put(web, rel, data)
+    assert check(web, rel) is True and view(web, rel).status_code == 200
+    assert b"<svg onload" not in view(web, rel).get_data()  # shown as text, never as part of the page
+
+
+@pytest.mark.parametrize("rel, data", [
+    ("Thumbs.db", b"\xd0\xcf\x11\xe0\x00\x00"), ("noext", b"\x7fELF\x02\x01\x01\x00"), ("paper.pdf", b"%PDF-1.4\n1 0 obj\n"),
+    ("packed", bytes(range(1, 256))), ("fake.txt", b"bin\x00ary"), ("song.mp3", b"text"), ("film.mkv", b"text"), ("a.zip", b"text"),
+])
+def test_other_files_are_not_text(web, rel, data):
+    put(web, rel, data)
+    assert check(web, rel) is False and view(web, rel).status_code == 302
+
+
+def test_old_drawings_keep_their_characters(web):
+    put(web, "old.nfo", b"\xda\xc4\xc4\xbf\xb0\xdb")
+    assert "\u250c\u2500\u2500\u2510\u2591\u2588" in view(web, "old.nfo").get_data(as_text=True)
+
+
+def test_the_check_stays_inside_the_data_folder(web):
+    (web.outside / "secret.txt").write_text("secret")
+    (web.root / "link.txt").symlink_to(web.outside / "secret.txt")
+    (web.root / "Folder").mkdir()
+    assert not any(check(web, rel) for rel in ("../outside/secret.txt", "link.txt", "Folder", "missing.txt", ""))
+
+
 def test_text_rows_open_the_viewer(web):
     put(web, "Notes/a.md", "x")
     put(web, "Notes/film.mkv", b"x")
+    put(web, "Notes/noext", b"x")
     html = web.client.get("/", query_string={"path": "Notes"}).get_data(as_text=True)
+    assert 'href="/view?path=Notes/noext"' in html
     assert 'href="/view?path=Notes/a.md"' in html
     assert "/view?path=Notes/film.mkv" not in html
 
@@ -230,16 +268,16 @@ def save_options(web, **fields):
 def test_your_own_subtitle_extensions(web):
     put(web, "Film/Film.sup", b"text")
     put(web, "Film/Film.srt", b"text")
-    assert view(web, "Film/Film.sup").status_code == 302
+    assert 'data-subtitle=".sup"' not in folder_page(web, "Film")
     assert save_options(web, subtitle_exts=" .SUP, *.ass  sup").status_code == 200
     assert settings.get("subtitle_exts") == "sup, ass"
     html = folder_page(web, "Film")
     assert 'data-subtitle=".sup"' in html and 'data-subtitle=".srt"' not in html
     assert view(web, "Film/Film.sup").status_code == 200
-    assert view(web, "Film/Film.srt").status_code == 302  # no longer a subtitle, so not shown
+    assert view(web, "Film/Film.srt").status_code == 200  # no longer a subtitle, but still text
     default = settings.BY_KEY["subtitle_exts"].default
     assert save_options(web, subtitle_exts=default).status_code == 200
-    assert view(web, "Film/Film.srt").status_code == 200
+    assert 'data-subtitle=".srt"' in folder_page(web, "Film")
 
 
 @pytest.mark.parametrize("raw", ["", " , ", "mkv", "srt, MP4", "s/rt", "a.b", "x" * 13, "é",

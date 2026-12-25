@@ -20,7 +20,7 @@ works on a computer too.
   in the trash before it's deleted. Videos that wouldn't get meaningfully smaller are left alone.
 - **See what you've saved:** the bottom of every page shows the total space saved.
 - **Also a simple file manager:** browse, upload, make folders, rename, copy, move and delete,
-  with a trash you can restore from. Text and Markdown notes open right in the page.
+  with a trash you can restore from. Text files open right in the page.
 
 <p align="center">
   <img src="screenshots/tablet.png" width="97%" alt="A folder of movies on a tablet, with one being shrunk and the total space saved at the bottom">
@@ -252,10 +252,11 @@ Other variables:
   potato offers to delete the one you were renaming instead; the other stays as it is.
 - **Subtitle files** are the ones ending in `.srt`, `.ass`, `.ssa`, `.vtt`, `.smi` or `.sub`. Change the
   list in Options, under Subtitles.
-- **`.txt`, `.md` and subtitle files** open when you
-  tap them: text and subtitles as they are, Markdown formatted. Potato doesn't offer other files for
-  opening or download. Links in a Markdown file to other files potato can show open those; pictures show their description instead, and HTML in the
-  file is shown as text, never run.
+- **Text files** open when you tap them, whatever their name ends in (`.txt`, `.nfo`, `.srt`,
+  `.json`, or nothing at all): potato looks inside the file to tell. Markdown (`.md`) is formatted, the
+  rest is shown as it is. Tapping any other file does nothing, and potato never offers a download. Links
+  in a Markdown file to other text files open those; pictures show their description instead, and
+  HTML in a file is shown as text, never run.
 - **Delete** puts an item in the trash (the trash button at the top right). It's really deleted
   after the delay set in Options, and until then you can restore it. **Delete now** skips the wait.
 - **Select** (next to Filters) lets you pick several items to copy, move, delete or shrink
@@ -361,7 +362,7 @@ python3 -m venv .venv
 
 The tests cover the code that replaces and deletes files: shrinking, the swap with the original,
 recovering after a restart, the trash, renaming, and `check_delete_isolation.py`. Also the lean
-skip, showing `.md`, `.txt` and subtitle files, and naming subtitles like another file. The first tests came
+skip, showing text files, and naming subtitles like another file. The first tests came
 from [klppl/potatoes](https://github.com/klppl/potatoes), a fork of potato.
 
 ## License

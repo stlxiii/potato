@@ -138,14 +138,19 @@ KINDS = {
 }
 
 
-# The only files potato shows: as a page of text, never as the file itself. Subtitles too
-# (the extensions in Options → Subtitles), as plain text.
-VIEWABLE = {".md", ".txt"}
+# potato shows text files, whatever their name ends in: as a page of text, never as the file itself.
+# Only the contents tell (read_text), and those are read when a file is tapped, not to list a folder,
+# which would wake sleeping disks. Files of these kinds aren't text, so they're never read.
+NOT_TEXT = {"video", "audio", "image", "archive"}
+OLD_DOS = {".nfo", ".diz"}  # often drawn with the characters of old PCs
+CONTROLS = bytes(set(range(32)) - set(b"\t\n\r\f\b\x1a\x1b")) + b"\x7f"  # hardly ever in text
 VIEW_MAX = 1024 * 1024  # bytes shown; the rest of a bigger file is left out
 
 
-def viewable(path: Path, subtitle_exts: frozenset[str]) -> bool:
-    return path.suffix.lower() in VIEWABLE | subtitle_exts
+def maybe_text(path: Path, subtitle_exts: frozenset[str]) -> bool:
+    """Whether a file may be text, going by its name alone."""
+    suffix = path.suffix.lower()
+    return suffix == ".svg" or suffix in subtitle_exts or kind_of(path) not in NOT_TEXT
 
 
 # Subtitles Plex picks up when they're named like the video: "Movie (2020).en.forced.srt".
@@ -374,7 +379,7 @@ def asset_version():
 
 
 # Not logged: assets, and what the Log page and trash list fetch while they're open.
-QUIET_GETS = ("/log/data", "/upload/check", "/trash", "/jobs", "/folders", "/sizes", "/detect", "/potato/jobs", "/potato/preview")
+QUIET_GETS = ("/log/data", "/view/check", "/upload/check", "/trash", "/jobs", "/folders", "/sizes", "/detect", "/potato/jobs", "/potato/preview")
 
 
 @app.context_processor
@@ -582,7 +587,7 @@ def index():
                 "shrinkable": shrinkable,
                 "mounted": "self" if is_mount else "inside" if holds_volume else "",
                 "kind": "text" if subtitle and kind == "file" else kind,
-                "viewable": not is_dir and viewable(path, subtitle_exts),
+                "viewable": not is_dir and maybe_text(path, subtitle_exts),
                 "subtitle": subtitle_suffix(path.name) if subtitle else "",
                 "size": (sizes or {}).get(rel, 0) if is_dir else st.st_size,
                 "size_h": (human_size(sizes[rel]) if sizes and rel in sizes else "") if is_dir else human_size(st.st_size),
@@ -1035,19 +1040,43 @@ def read_text(path: Path) -> tuple[str, bool]:
     cut = len(data) > VIEW_MAX
     data = data[:VIEW_MAX]
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16", errors="replace"), cut
-    if b"\0" in data:
+        text = data.decode("utf-16", errors="replace")
+        if "\0" in text:
+            raise ValueError("not a text file")
+        return text, cut
+    controls = len(data) - len(data.translate(None, CONTROLS))
+    if b"\0" in data or controls > len(data) * 0.03 or data.startswith(b"%PDF-"):
         raise ValueError("not a text file")
     for trim in range(4 if cut else 1):  # the cut may split a character in two
         try:
             return data[:len(data) - trim].decode("utf-8-sig"), cut
         except UnicodeDecodeError:
             pass
-    return data.decode("cp1252", errors="replace"), cut  # older Windows files
+    return data.decode("cp437" if path.suffix.lower() in OLD_DOS else "cp1252", errors="replace"), cut  # older files
+
+
+def text_file(rel_in: str) -> Path:
+    """The file at rel_in if it may be text; ValueError if it can't be."""
+    path = safe_path(rel_in)
+    subtitle_exts = settings.subtitle_exts()
+    # Both names count: rel_in can be a link to a file of another kind.
+    if not (path.is_file() and maybe_text(path, subtitle_exts) and maybe_text(Path(rel_in), subtitle_exts)):
+        raise ValueError("Only text files can be shown")
+    return path
+
+
+@app.route("/view/check")
+def view_check():
+    """Whether a file is text, asked when it's tapped: only then does the page open it."""
+    try:
+        read_text(text_file(request.args.get("path", "")))
+        return jsonify(ok=True, text=True)
+    except (ValueError, OSError):
+        return jsonify(ok=True, text=False)
 
 
 def md_link(self, tokens, idx, options, env):
-    """Links in Markdown: web links open in a new tab; links to files potato can show (VIEWABLE) open
+    """Links in Markdown: web links open in a new tab; links to files that may be text open
     them in potato; other links to files on the server do nothing, as potato doesn't serve files."""
     token = tokens[idx]
     href = token.attrGet("href") or ""
@@ -1058,14 +1087,14 @@ def md_link(self, tokens, idx, options, env):
         parts = urlsplit(href)
         target = posixpath.normpath(posixpath.join(env["folder"], unquote(parts.path)))
         try:
-            ok = not href.startswith("/") and viewable(Path(target), env["subtitle_exts"]) and safe_path(target).is_file()
+            ok = not href.startswith("/") and maybe_text(Path(target), env["subtitle_exts"]) and safe_path(target).is_file()
         except (ValueError, OSError):
             ok = False
         if ok:
             token.attrSet("href", url_for("view", path=target) + (f"#{parts.fragment}" if parts.fragment else ""))
         else:
             token.attrs.pop("href", None)
-            token.attrSet("title", "Potato only opens text, Markdown and subtitle files")
+            token.attrSet("title", "Potato only opens text files")
     return self.renderToken(tokens, idx, options, env)
 
 
@@ -1084,13 +1113,10 @@ MARKDOWN.add_render_rule("image", md_image)
 
 @app.route("/view")
 def view():
-    """Show a .md, .txt or subtitle file as a page: Markdown formatted, the others as they are."""
+    """Show a text file as a page: Markdown formatted, the others as they are."""
     rel_in = request.args.get("path", "")
     try:
-        path = safe_path(rel_in)
-        subtitle_exts = settings.subtitle_exts()
-        if not (path.is_file() and viewable(path, subtitle_exts) and viewable(Path(rel_in), subtitle_exts)):
-            raise ValueError("Only text, Markdown and subtitle files can be shown")
+        path = text_file(rel_in)
         st = path.stat()
         text, cut = read_text(path)
     except (ValueError, OSError):
@@ -1102,7 +1128,7 @@ def view():
     return render_template("view.html", name=path.name, folder=folder, folder_name=Path(folder).name or "Files",
                            markdown=markdown, text=text, cut=cut, cut_h=human_size(VIEW_MAX), size_h=human_size(st.st_size),
                            mtime_text=modified.strftime("%b %d, %Y %H:%M"), mtime_iso=modified.isoformat(timespec="minutes"),
-                           body=Markup(MARKDOWN.render(text, {"folder": folder, "subtitle_exts": subtitle_exts})) if markdown else None)
+                           body=Markup(MARKDOWN.render(text, {"folder": folder, "subtitle_exts": settings.subtitle_exts()})) if markdown else None)
 
 
 @app.route("/video-info")
