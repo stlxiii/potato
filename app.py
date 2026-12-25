@@ -742,7 +742,8 @@ RENAME_WAIT = 10  # seconds to wait for the worker
 @app.route("/rename", methods=["POST"])
 def rename_item():
     """Rename an item (path) to name, in the same folder. worker.py does it; this waits for the outcome,
-    so the page can show it at once."""
+    so the page can show it at once. When another file has the name already, "taken" says so: for
+    Rename like…, the page then offers to delete the item instead (never the other file)."""
     if read_only():
         return jsonify(ok=False, error=READ_ONLY_MESSAGE), 409
     try:
@@ -751,14 +752,18 @@ def rename_item():
         name = new_name(request.form.get("name", ""))
         if name == path.name:
             raise ValueError("That's already its name.")
-        if mark_for(rel, db.active_marks()):
+        marks = db.active_marks()
+        if mark_for(rel, marks):
             raise ValueError("It's in the trash. Restore it first.")
         if not can_remove(path):
             raise ValueError("It's read-only or has a mounted volume inside, so it can't be renamed.")
         dest = parent / name
         # A change of capitals only, on a disk that ignores them, finds the item itself: fine.
         if (dest.exists() or dest.is_symlink()) and not os.path.samestat(path.lstat(), dest.lstat()):
-            raise ValueError(f"There's already something called “{name}” here.")
+            if mark_for(relative(dest), marks):  # on its way out, so never a reason to delete this one too
+                raise ValueError(f"“{name}” is in the trash, so its name is still taken. Restore it, or delete it now from the trash.")
+            return jsonify(ok=False, error=f"There's already something called “{name}” here.",
+                           taken=dest.is_file() and not dest.is_symlink()), 400
         busy = db.in_use(rel)
         if busy:
             raise ValueError(busy)

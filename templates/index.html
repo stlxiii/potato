@@ -527,12 +527,13 @@
     const sheet = $('#sheet'), confirmDlg = $('#confirm'), restoreForm = $('#restore-form');
     let current = null;
     const restore = (row) => { restoreForm.elements.path.value = row.dataset.rel; restoreForm.submit(); };
-    const openConfirm = (chosen) => {
+    // instead: the name of a file that stays, when deleting is offered in place of a rename.
+    const openConfirm = (chosen, instead = '') => {
       $('#confirm-paths').replaceChildren(...chosen.map((r) => Object.assign(document.createElement('input'), { type: 'hidden', name: 'path', value: r.dataset.rel })));
       if (chosen.length === 1) {
         const row = chosen[0], dir = row.dataset.dir === '1';
-        $('#confirm-title').textContent = `Delete “${row.dataset.name}”?`;
-        $('#confirm-text').textContent = (dir ? 'The folder and everything in it will be hidden now' : 'It will be hidden now')
+        $('#confirm-title').textContent = `Delete “${row.dataset.name}”` + (instead ? ' instead?' : '?');
+        $('#confirm-text').textContent = (instead ? `There’s already a file called “${instead}” here. That one stays as it is; delete this one instead of renaming it? ` : '') + (dir ? 'The folder and everything in it will be hidden now' : 'It will be hidden now')
           + ` and removed from the server in ${DELAY_TEXT}. Until then you can restore it from the trash.`;
       } else {
         $('#confirm-title').textContent = `Delete ${chosen.length} items?`;
@@ -684,7 +685,13 @@
       try { r = await post({{ url_for('rename_item') | tojson }}, { path: renameRow.dataset.rel, name }); }
       catch { return fail('Couldn’t reach potato. Check the connection and try again.'); }
       if (!r) return;
-      if (!r.ok) return fail(r.error || 'Couldn’t rename it.');
+      if (!r.ok) {
+        fail(r.error || 'Couldn’t rename it.');
+        // Rename like…: the file it's for has this one already, so this may be a spare copy.
+        const model = models[likeSelect.value];
+        if (r.taken && model && name === likeName(renameRow, model)) openConfirm([renameRow], name);
+        return;
+      }
       renameDlg.close();
       try { sessionStorage.setItem('potato.toasts', JSON.stringify([[r.message, 'success']])); } catch {}
       location.reload();
