@@ -71,6 +71,34 @@ def test_partial_files(name, flagged):
     assert bool(detect.partial_files([name], [])) == flagged
 
 
+@pytest.mark.parametrize("folder, name, flagged", [
+    ("Season 2", "Show.S02E05.mkv", False), ("season 02", "show.s02e5.1080p.MKV", False),
+    ("Season 2", "Show - s2e05.en.srt", False), ("SEASON 12 (2010)", "Show S12E100.mp4", False),
+    ("Season 00", "Show S00E03.mkv", False), ("Season 2", "Show.S02E05E06.mkv", False),
+    ("Season 2", "Show.S03E05.mkv", True), ("Season 2", "Show.S12E05.mkv", True),  # another season's
+    ("Season 1", "Show.S11E05.srt", True), ("Season 20", "Show.S02E05.mkv", True),
+    ("Season 2", "Pilot.mkv", True), ("Season 2", "Show.2x05.mkv", True), ("Season 2", "Show.S02Extra.mkv", True),
+    ("Season 2", "poster.jpg", False), ("Season 2", "Pilot.nfo", False),            # not a video or subtitle
+    ("Season 2010", "Pilot.mkv", False), ("Specials", "Pilot.mkv", False),          # not one or two digits
+    ("My Season 2", "Pilot.mkv", False), ("Season Two", "Pilot.mkv", False), ("", "Pilot.mkv", False),
+])
+def test_episodes_not_named_for_their_season(folder, name, flagged):
+    assert bool(detect.wrong_season([name], [], folder)) == flagged
+
+
+def test_the_season_check_finds_files_and_knows_your_subtitles(scan, monkeypatch):
+    monkeypatch.setenv("POTATO_DETECT_SUBTITLES", "0")
+    put(scan, "Show/Season 1/Show.S01E01.mkv", "Show/Season 1/Show.S02E01.mkv", "Show/Season 1/English.sup")
+    scan.run()
+    assert scan.found() == set()  # off until it's turned on
+    monkeypatch.setenv("POTATO_DETECT_SEASON", "1")
+    scan.run()
+    assert scan.found() == {("Show/Season 1/Show.S02E01.mkv", "season")}
+    monkeypatch.setenv("POTATO_SUBTITLE_EXTS", "srt, sup")
+    scan.run()
+    assert scan.found() == {("Show/Season 1/Show.S02E01.mkv", "season"), ("Show/Season 1/English.sup", "season")}
+
+
 def test_your_own_subtitle_extensions_are_looked_for(scan, monkeypatch):
     put(scan, "Film/Film.mkv", "Film/Other.srt", "Film/Other.sup")
     scan.run()

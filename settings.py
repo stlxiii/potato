@@ -125,6 +125,9 @@ OPTIONS = [
            "Movie.en.srt matches Movie.mkv.", section="detect", group="Checks"),
     Option("detect_partial", "POTATO_DETECT_PARTIAL", "switch", False, "Partial downloads",
            "Files whose name ends in .part, left by a download that didn't finish.", section="detect"),
+    Option("detect_season", "POTATO_DETECT_SEASON", "switch", False, "Episodes not named for their season",
+           "Videos and subtitles in a folder like Season 2 whose name doesn't have that season and an "
+           "episode number, like S02E05.", section="detect"),
     Option("shrink_preset", "POTATO_SHRINK_PRESET", "preset", presets.DEFAULT_ID, "Default preset",
            "Picked first in the potato dialog. The variable takes a preset's name.", section="potato", group="Encoding"),
     Option("shrink_min_saving", "POTATO_SHRINK_MIN_SAVING", "number", 5, "Minimum saving",
