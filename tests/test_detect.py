@@ -77,18 +77,20 @@ def test_partial_files(name, flagged):
     ("Season 00", "Show S00E03.mkv", False), ("Season 2", "Show.S02E05E06.mkv", False),
     ("Season 2", "Show.S03E05.mkv", True), ("Season 2", "Show.S12E05.mkv", True),  # another season's
     ("Season 1", "Show.S11E05.srt", True), ("Season 20", "Show.S02E05.mkv", True),
-    ("Season 2", "Pilot.mkv", True), ("Season 2", "Show.2x05.mkv", True), ("Season 2", "Show.S02Extra.mkv", True),
-    ("Season 2", "poster.jpg", False), ("Season 2", "Pilot.nfo", False),            # not a video or subtitle
-    ("Season 2010", "Pilot.mkv", False), ("Specials", "Pilot.mkv", False),          # not one or two digits
-    ("My Season 2", "Pilot.mkv", False), ("Season Two", "Pilot.mkv", False), ("", "Pilot.mkv", False),
+    ("Season 2", "Show.S01E01.S02E01.mkv", False), ("Season 2", "Show_S03E05.mkv", True),
+    ("Season 2", "Pilot.mkv", False), ("Season 2", "Show.3x05.mkv", False),         # not numbered S00E00
+    ("Season 2", "05 Pilot.mkv", False), ("Season 2", "Show.S03Extra.mkv", False), ("Season 2", "Show [A7S3E1F0].mkv", False),
+    ("Season 2", "S03E05.jpg", False), ("Season 2", "S03E05.nfo", False),            # not a video or subtitle
+    ("Season 2010", "S03E05.mkv", False), ("Specials", "S03E05.mkv", False),         # not one or two digits
+    ("My Season 2", "S03E05.mkv", False), ("Season Two", "S03E05.mkv", False), ("", "S03E05.mkv", False),
 ])
-def test_episodes_not_named_for_their_season(folder, name, flagged):
+def test_episodes_in_the_wrong_season(folder, name, flagged):
     assert bool(detect.wrong_season([name], [], folder)) == flagged
 
 
 def test_the_season_check_finds_files_and_knows_your_subtitles(scan, monkeypatch):
     monkeypatch.setenv("POTATO_DETECT_SUBTITLES", "0")
-    put(scan, "Show/Season 1/Show.S01E01.mkv", "Show/Season 1/Show.S02E01.mkv", "Show/Season 1/English.sup")
+    put(scan, "Show/Season 1/Show.S01E01.mkv", "Show/Season 1/Show.S02E01.mkv", "Show/Season 1/Show.S02E01.sup")
     scan.run()
     assert scan.found() == set()  # off until it's turned on
     monkeypatch.setenv("POTATO_DETECT_SEASON", "1")
@@ -96,7 +98,7 @@ def test_the_season_check_finds_files_and_knows_your_subtitles(scan, monkeypatch
     assert scan.found() == {("Show/Season 1/Show.S02E01.mkv", "season")}
     monkeypatch.setenv("POTATO_SUBTITLE_EXTS", "srt, sup")
     scan.run()
-    assert scan.found() == {("Show/Season 1/Show.S02E01.mkv", "season"), ("Show/Season 1/English.sup", "season")}
+    assert scan.found() == {("Show/Season 1/Show.S02E01.mkv", "season"), ("Show/Season 1/Show.S02E01.sup", "season")}
 
 
 def test_your_own_subtitle_extensions_are_looked_for(scan, monkeypatch):

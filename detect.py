@@ -41,6 +41,7 @@ LOOK_EVERY = 0.5           # how often a pass checks for a newly opened page or 
 
 PARTIAL = re.compile(r"\.part$", re.I)
 SEASON = re.compile(r"season (\d{1,2})(?!\d)", re.I)  # at the start of a folder's name
+EPISODE = re.compile(r"(?<![a-z0-9])s(\d{1,4})e\d", re.I)    # S02E05 in a file's name, for its season
 
 
 # A check looks at one folder at a time: find(files, subfolders, the folder's own name) gives the
@@ -70,14 +71,18 @@ def partial_files(files: list[str], dirs: list[str], name: str = "") -> dict[str
 
 def wrong_season(files: list[str], dirs: list[str], name: str = "",
                  exts=media.SUBTITLE_EXTS) -> dict[str, str]:
-    """In a folder called Season 2 (or Season 02, or Season 2 (2010)), videos and subtitles without
-    S02E and a number in their name: no episode number, or another season's."""
-    season = SEASON.match(name)
-    if not season:
+    """In a folder called Season 2 (or Season 02, or Season 2 (2010)), videos and subtitles named for
+    another season, like S03E05. Names without an S00E00 number (2x05, 05 Title) are left alone."""
+    folder = SEASON.match(name)
+    if not folder:
         return {}
-    episode = re.compile(rf"s0*{int(season[1])}e\d", re.I)
-    kinds = media.VIDEO_EXTS.union(exts)
-    return {f: "" for f in files if os.path.splitext(f)[1].lower() in kinds and not episode.search(f)}
+    kinds, season, found = media.VIDEO_EXTS.union(exts), int(folder[1]), {}
+    for f in files:
+        if os.path.splitext(f)[1].lower() in kinds:
+            named = {int(n) for n in EPISODE.findall(f)}
+            if named and season not in named:
+                found[f] = ""
+    return found
 
 
 @dataclass(frozen=True)
@@ -96,8 +101,8 @@ CHECKS = {
     "partial": Check("detect_partial", partial_files,
                      "Partial download: the name ends in “.part”, so it may not have finished."),
     "season": Check("detect_season", wrong_season,
-                    "Not named like an episode of this season: in a folder like “Season 2”, the name needs "
-                    "“S02E” and the episode’s number."),
+                    "Another season’s episode: the season in its name (like the 03 in S03E05) isn’t this "
+                    "folder’s."),
 }
 
 
