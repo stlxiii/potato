@@ -69,7 +69,7 @@
         <button class="btn icon toggle" type="button" id="sizes-btn" title="{% if sizes_locked %}Sizes (set in the container settings){% else %}{{ 'Hide sizes' if show_sizes else 'Show sizes' }}{% endif %}" aria-label="Show sizes" aria-pressed="{{ 'true' if show_sizes else 'false' }}"{% if sizes_locked %} disabled{% endif %}><svg class="i"><use href="#i-size"/></svg></button>
         <button class="btn icon toggle" type="button" id="detect-btn" title="{% if detect_locked %}Detect mode (set in the container settings){% else %}{{ 'Turn off detect mode' if detect_on else 'Detect mode: look for things to fix' }}{% endif %}" aria-label="Detect mode" aria-pressed="{{ 'true' if detect_on else 'false' }}"{% if detect_locked %} disabled{% endif %}><svg class="i"><use href="#i-detect"/></svg></button>
         <a class="btn icon" href="{{ url_for('log_page') }}" title="Log" aria-label="Log"><svg class="i"><use href="#i-log"/></svg></a>
-        <button class="btn icon" type="button" id="queue-btn" title="Potato queue" aria-label="Potato queue"{% if not potato_listed %} disabled{% endif %}><svg class="i"><use href="#i-potato"/></svg></button>
+        <button class="btn icon" type="button" id="queue-btn" title="Potato queue" aria-label="Potato queue"><svg class="i"><use href="#i-potato"/></svg></button>
         <button class="btn icon trash-btn" type="button" id="trash-btn" title="Scheduled for deletion" aria-label="Scheduled for deletion"><svg class="i"><use href="#i-trash"/></svg><span class="count" id="trash-count"{% if not trash_count %} hidden{% endif %}>{{ trash_count }}</span></button>
         <button class="btn icon" type="button" id="options-btn" title="Options" aria-label="Options"><svg class="i"><use href="#i-gear"/></svg></button>
         {% if not dev %}
@@ -271,6 +271,8 @@
   <dialog id="potato-queue" tabindex="-1">
     <div class="dlg">
       <h2>Potato queue</h2>
+      <label class="switch"><span><b>Shrink videos</b><small>{% if potato_locked %}Set in the container settings.{% else %}Off pauses the video being shrunk, and the others wait.{% endif %}</small></span>
+        <input type="checkbox" id="pq-on"{% if potato_on %} checked{% endif %}{% if potato_locked %} disabled{% endif %}><i aria-hidden="true"></i></label>
       <p id="pq-sub">Loading…</p>
       <ul class="tlist" id="pq-list"></ul>
       <div class="row2">
@@ -1166,7 +1168,7 @@
       if (!d.ok) { potatoErr.textContent = d.error || 'Something went wrong. Try again.'; potatoErr.hidden = false; potatoGo.disabled = false; return; }
       potatoDlg.close();
       setSelecting(false);
-      toast(d.count ? `${d.count} video${d.count === 1 ? '' : 's'} added to the potato queue.` + (d.already ? ` ${d.already} already there.` : '')
+      toast(d.count ? `${d.count} video${d.count === 1 ? '' : 's'} added to the potato queue.` + (d.already ? ` ${d.already} already there.` : '') + (d.on ? '' : ' Potato is off: turn it on in the queue to start.')
         : 'Those videos are already in the potato queue.', 'success');
       watchPotato();
     });
@@ -1174,7 +1176,7 @@
     const pqDlg = $('#potato-queue'), pqList = $('#pq-list');
     const P_ACTIVE = ['pending', 'running', 'cancelling'];
     const STAGES = { copying: 'Copying to the work folder', encoding: 'Shrinking', checking: 'Checking the new file',
-      replacing: 'Putting it in place', waiting: 'Waiting for read-only mode to be turned off' };
+      replacing: 'Putting it in place', waiting: 'Waiting for read-only mode to be turned off', paused: 'Paused' };
     const pctText = (f) => Math.floor(f * 100) + '%';
     const runText = (it) => it.status === 'cancelling' ? 'Cancelling…'
       : (STAGES[it.stage] || 'Starting') + (it.stage && it.stage !== 'waiting' && it.stage !== 'checking' ? ' · ' + pctText(it.progress) : '')
@@ -1186,7 +1188,7 @@
       const active = data.items.filter((i) => P_ACTIVE.includes(i.status)), done = data.items.filter((i) => !P_ACTIVE.includes(i.status));
       const saved = done.filter((i) => i.status === 'done').reduce((n, i) => n + i.src_size - i.new_size, 0);
       $('#pq-sub').textContent = (data.work_problem ? data.work_problem + ' ' : '')
-        + (data.waiting_for && active.length ? `New videos start at ${data.waiting_for} (Options, Potato, Schedule). ` : '')
+        + (!data.on ? 'Potato is off. ' : data.waiting_for && active.length ? `New videos start at ${data.waiting_for} (Options, Potato, Schedule). ` : '')
         + (active.length ? `${active.length} video${active.length === 1 ? '' : 's'} to go.` : 'Nothing waiting.')
         + (saved > 0 ? ` Saved ${humanSize(saved)} on the videos below.` : '');
       $('#pq-cancel').hidden = !active.length; $('#pq-clear').hidden = !done.length;
@@ -1200,7 +1202,7 @@
           st.textContent = runText(it); st.classList.add('busy');
           const bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = '<span></span>';
           bar.firstChild.style.width = (it.progress * 100).toFixed(1) + '%';
-          if (it.stage === 'encoding' || it.stage === 'copying' || it.stage === 'replacing') li.querySelector('.t').append(bar);
+          if (['encoding', 'copying', 'replacing', 'paused'].includes(it.stage)) li.querySelector('.t').append(bar);
         } else if (it.status === 'pending') {
           st.textContent = it.note || 'Waiting';
         } else {
@@ -1216,22 +1218,43 @@
         return li;
       }));
     };
+    // The switch in the queue: the same as Shrink videos in Options.
+    const pqOn = $('#pq-on');
+    let pqTurns = 0;
+    const showOn = (on) => {
+      pqOn.checked = on;
+      const opt = $('#options-form input[name=shrink_on]');  // so saving Options later doesn't undo it
+      if (opt && !$('#options').open) opt.checked = opt.defaultChecked = on;
+    };
+    pqOn.addEventListener('change', async () => {
+      const on = pqOn.checked;
+      pqTurns++; pqOn.disabled = true;
+      const r = await post({{ url_for('save_options') | tojson }}, { shrink_on: on ? '1' : '0' }).catch(() => ({ ok: false }));
+      pqOn.disabled = false;
+      if (!r) return;
+      showOn(r.ok ? on : !on);
+      if (!r.ok) toast(r.error || 'Something went wrong. Try again.', 'error');
+      pqTurns++; watchPotato();
+    });
     const watchPotato = async () => {
       clearTimeout(potatoTimer);
+      const turns = pqTurns;
       let data;
       try {
         const res = await fetch({{ url_for('potato_jobs') | tojson }}, { headers: XHR });
         if (res.status === 401) { location.reload(); return; }
         data = await res.json();
       } catch { potatoTimer = setTimeout(watchPotato, 6000); return; }
+      if (turns !== pqTurns || pqOn.disabled && !{{ potato_locked | tojson }}) return;  // the switch moved meanwhile; it asks again
+      showOn(data.on);
       potatoItems = data.items;
-      $('#queue-btn').disabled = !data.items.length;
       if (data.savings) $('#savings-text').textContent = data.savings;
       const active = data.items.filter((i) => P_ACTIVE.includes(i.status));
       const runningAll = active.filter((i) => i.status !== 'pending');
       const running = runningAll[0];
-      // Waiting for the set times (Options, Potato, Schedule): no card until a video starts.
-      const showCard = runningAll.length > 0 || (active.length > 0 && !data.waiting_for);
+      // Switched off, or waiting for the set times (Options, Potato, Schedule): no card until a video starts.
+      const showCard = data.on ? runningAll.length > 0 || (active.length > 0 && !data.waiting_for)
+        : runningAll.some((i) => i.stage !== 'paused');
       if (showCard) {
         if (!potatoCard) {
           potatoCard = document.createElement('div');

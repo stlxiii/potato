@@ -618,7 +618,8 @@ def index():
                                custom_checks=checks_view(), check_kinds=detect.CUSTOM_KINDS,
                                video_exts=sorted(e[1:] for e in media.VIDEO_EXTS),
                                hw_status=hardware.describe(hardware.load()),
-                               potato_listed=bool(shrinks),
+                               potato_on=settings.get("shrink_on"),
+                               potato_locked=next(o for o in options if o["option"].key == "shrink_on")["source"] == "env",
                                potato_active=any(s["status"] in db.SHRINK_ACTIVE for s in shrinks))
     except (ValueError, OSError):
         flash("That folder doesn't exist.", "error")
@@ -1330,7 +1331,8 @@ def potato_start():
     added = db.add_shrinks(videos, options)
     note(f"potato: queued {added} video{'' if added == 1 else 's'} ({presets.job_label(options)})"
          + (f"; {len(videos) - added} already queued" if added < len(videos) else ""))
-    return jsonify(ok=True, count=added, already=len(videos) - added, blocked=blocked)
+    return jsonify(ok=True, count=added, already=len(videos) - added, blocked=blocked,
+                   on=settings.get("shrink_on"))
 
 
 @app.route("/potato/jobs")
@@ -1345,7 +1347,7 @@ def potato_jobs():
         "started_at": r["started_at"] or 0, "finished_at": r["finished_at"] or 0,
     } for r in db.shrinks_view()]
     return jsonify(ok=True, now=int(time.time()), items=items, work_problem=media.work_ready(),
-                   savings=savings_text(),
+                   savings=savings_text(), on=settings.get("shrink_on"),
                    waiting_for=None if settings.shrink_window_open() else settings.get("shrink_from"))
 
 
