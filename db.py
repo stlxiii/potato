@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS shrinks (
     src TEXT NOT NULL,               -- video, relative to DATA_ROOT
     options TEXT NOT NULL,           -- JSON: codec, quality, height, audio, skip_same
     status TEXT NOT NULL DEFAULT 'pending',   -- pending | running | cancelling | done | skipped | failed | cancelled
-    stage TEXT,                      -- while running: copying | encoding | checking | replacing
+    stage TEXT,                      -- while running: copying | encoding | paused | checking | replacing
     progress REAL NOT NULL DEFAULT 0,          -- 0 to 1 within the stage
     speed TEXT,                      -- while encoding, e.g. "1.4x"
     src_size INTEGER NOT NULL DEFAULT 0,

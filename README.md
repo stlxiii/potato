@@ -139,6 +139,8 @@ To update, pull the new image and create the container again. Your settings stay
 2. Pick a preset. **x265 · Balanced** is a good start. Then tap **Shrink**.
 3. A card at the top shows the progress. **Details**, or the potato button at
    the top right, lists the queue with Cancel buttons, and what finished until you clear it.
+4. To pause, turn off **Shrink videos** at the top of the queue. The video being shrunk stops where it is and carries
+   on from there when you turn it back on. If potato restarts in between, that video starts over.
 
 For each video, potato makes a smaller copy in the work folder and checks it. If the copy is at
 least 5% smaller (you can change this), it takes the original's place. The original is renamed
@@ -218,6 +220,7 @@ then appears greyed out.
 | Subtitles without a video: a subtitle whose name matches no video in its folder | `POTATO_DETECT_SUBTITLES` (`1` or `0`) | off |
 | Partial downloads: files whose name ends in `.part` | `POTATO_DETECT_PARTIAL` (`1` or `0`) | off |
 | Episodes in the wrong season: videos and subtitles named for another season than their folder's, like `S03E05` in `Season 2` | `POTATO_DETECT_SEASON` (`1` or `0`) | off |
+| Shrink videos: off pauses the video being shrunk and the others wait, the same as the switch in the potato queue | `POTATO_SHRINK_ON` (`1` or `0`) | on |
 | Default preset | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
 | Minimum saving: keep the original unless the new file is at least this much smaller (you can change it for one job) | `POTATO_SHRINK_MIN_SAVING` | `5` % |
 | Skip lean videos: leave a video alone when its video bitrate is under this for 1080p (scaled for other sizes; 0 tries every video) | `POTATO_SHRINK_LEAN_MBPS` | `1.5` Mb/s |
