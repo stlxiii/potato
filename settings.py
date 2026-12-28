@@ -128,6 +128,9 @@ OPTIONS = [
     Option("detect_season", "POTATO_DETECT_SEASON", "switch", False, "Episodes in the wrong season",
            "Videos and subtitles named for another season than their folder's, like S03E05 in Season 2. "
            "Names without a number like S03E05 are left alone.", section="detect"),
+    Option("shrink_on", "POTATO_SHRINK_ON", "switch", True, "Shrink videos",
+           "Off pauses the video being shrunk where it is, and the others wait. Back on, it carries on "
+           "from there. The switch in the potato queue does the same.", section="potato", group="Queue"),
     Option("shrink_preset", "POTATO_SHRINK_PRESET", "preset", presets.DEFAULT_ID, "Default preset",
            "Picked first in the potato dialog. The variable takes a preset's name.", section="potato", group="Encoding"),
     Option("shrink_min_saving", "POTATO_SHRINK_MIN_SAVING", "number", 5, "Minimum saving",

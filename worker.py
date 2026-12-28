@@ -497,22 +497,48 @@ def rename_loop() -> None:
 # original under a hidden temporary name; then the original is renamed "name.old" and goes to
 # the trash (the usual delay applies), and the new file takes the original's name.
 
+PAUSE_POLL = 2   # seconds between looks at the switch while paused
+
+
 class ShrinkProgress:
     """Saves a shrink's stage and progress every few seconds, and notices a request to cancel."""
 
     def __init__(self, shrink_id: int):
         self.id, self.last = shrink_id, 0.0
 
-    def update(self, stage: str, fraction: float, speed: str | None = None, force: bool = False) -> None:
+    def update(self, stage: str, fraction: float, speed: str | None = None, force: bool = False) -> bool:
+        """Save where it is, unless that was done moments ago (then False)."""
         if not force and time.monotonic() - self.last < 2:
-            return
+            return False
         self.last = time.monotonic()
         with db.connect() as conn:
             conn.execute("UPDATE shrinks SET stage = ?, progress = ?, speed = ? WHERE id = ?",
                          (stage, round(min(max(fraction, 0.0), 1.0), 4), speed, self.id))
+        self.check_cancelled()
+        return True
+
+    def check_cancelled(self) -> None:
+        with db.connect() as conn:
             status = conn.execute("SELECT status FROM shrinks WHERE id = ?", (self.id,)).fetchone()[0]
         if status == "cancelling":
             raise Cancelled()
+
+    def update_or_pause(self, stage: str, fraction: float, speed: str | None = None,
+                        proc: subprocess.Popen | None = None) -> None:
+        """update(), and while potato is switched off, wait here with ffmpeg (proc) frozen where it is."""
+        if not self.update(stage, fraction, speed) or settings.get("shrink_on"):
+            return
+        if proc:
+            proc.send_signal(signal.SIGSTOP)
+        try:
+            self.update("paused", fraction, force=True)
+            while not settings.get("shrink_on"):
+                time.sleep(PAUSE_POLL)
+                self.check_cancelled()
+        finally:
+            if proc:
+                proc.send_signal(signal.SIGCONT)   # also when cancelled: a frozen ffmpeg can't stop
+        self.update(stage, fraction, speed, force=True)
 
 
 def copy_file(src: Path, dest: Path, report) -> None:
@@ -551,7 +577,7 @@ def encode(cmd: list[str], seconds: float, progress: ShrinkProgress) -> None:
             elif key == "speed" and value not in ("N/A", ""):
                 speed = value
             elif key == "progress":
-                progress.update("encoding", position / seconds if seconds else 0, speed)
+                progress.update_or_pause("encoding", position / seconds if seconds else 0, speed, proc)
         proc.wait()
     except BaseException:
         proc.terminate()
@@ -651,7 +677,7 @@ def run_shrink(job) -> None:
         jobdir = Path(tempfile.mkdtemp(prefix=f"potato-{shrink_id}-", dir=media.WORK))  # always a new folder
         work_src = jobdir / ("source" + src.suffix.lower())
         progress.update("copying", 0, force=True)
-        copy_file(src, work_src, lambda f: progress.update("copying", f))
+        copy_file(src, work_src, lambda f: progress.update_or_pause("copying", f))
         info = media.probe(work_src)
         reason = media.skip_reason(info, opts, lean)
         if reason:
@@ -818,9 +844,17 @@ def shrink_loop() -> None:
     """Start videos one after another, up to "Videos at a time" at once."""
     found = hardware.detect_and_save()
     log("graphics chip: " + hardware.describe(found))
-    was_open = True
+    was_on = was_open = True
     while True:
         try:
+            is_on = settings.get("shrink_on")
+            if is_on != was_on:
+                log("potato: switched on: shrinking videos again" if is_on
+                    else "potato: switched off: the video being shrunk pauses and new ones wait")
+                was_on = is_on
+            if not is_on:
+                time.sleep(2)
+                continue
             if settings.get("read_only") or len(STARTED) >= int(settings.get("shrink_jobs")):
                 time.sleep(2)
                 continue
