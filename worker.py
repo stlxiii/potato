@@ -29,8 +29,8 @@ import volumes
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
 POLL_SECONDS = int(os.environ.get("POTATO_WORKER_POLL_SECONDS", "5"))
 state = {"delay": None, "read_only": None}
-# Held while deleting an item and while renaming one, so a delete never works from a path a
-# rename just changed (and the other way round).
+# Held while deleting an item, moving one to or from the trash folder and renaming one, so none of
+# them works from a path another just changed.
 FILES_LOCK = threading.Lock()
 
 
@@ -88,6 +88,190 @@ def still_same(path: Path, row) -> str | None:
     return None
 
 
+# ---- The trash folder -----------------------------------------------------------
+# A deleted item waits in .potato-trash at the top of its volume, in a folder of its own named after
+# the time ("slot"), with a small .json next to that saying where the item came from. An item that
+# can't be moved there (its volume's top is read-only, say) waits where it is, marked in the database.
+# Nothing in the trash folder is deleted unless it's in the database: after a restart, anything else
+# this potato put there goes back where it was.
+
+def info_of(slot: Path) -> Path:
+    return slot.parent / (slot.name + ".json")
+
+
+def new_slot(path: Path) -> Path:
+    """A new, empty folder in the trash of the volume path is on, for path alone. Raises OSError if
+    it can't be made. Call with FILES_LOCK held."""
+    top = volumes.top(path.parent, ROOT)
+    data = json.dumps({"from": path.relative_to(top).as_posix(), "potato": db.potato_id()}, ensure_ascii=False).encode()
+    folder = top / volumes.TRASH
+    folder.mkdir(exist_ok=True)
+    if folder.is_symlink():
+        raise OSError(errno.ENOTDIR, "the trash folder is a link")
+    stamp, n = f"{datetime.now():%Y-%m-%d %H.%M.%S}", 1
+    while True:
+        slot = folder / (stamp if n == 1 else f"{stamp} ({n})")
+        try:
+            with open(info_of(slot), "xb") as out:  # "x": the name is this item's alone
+                out.write(data)
+        except FileExistsError:
+            n += 1
+            continue
+        try:
+            slot.mkdir()
+        except OSError:
+            info_of(slot).unlink(missing_ok=True)
+            raise
+        return slot
+
+
+def drop_slot(slot: Path) -> None:
+    """Remove a slot that's empty now, and the trash folder with the last one. One with something in it stays."""
+    try:
+        slot.rmdir()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return
+    try:
+        info_of(slot).unlink(missing_ok=True)
+        slot.parent.rmdir()
+    except OSError:
+        pass  # other items are in the trash
+
+
+def put_back(path: Path, origin: str) -> str:
+    """Move an item from the trash folder back to origin, or to a numbered name if that's taken, making
+    its folder again if it's gone. Returns where it is now. Call with FILES_LOCK held."""
+    target = target_for(origin)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    dest = free_name(target.parent, target.name, is_real_dir(path))
+    os.rename(path, dest)
+    drop_slot(path.parent)
+    return rel_of(dest)
+
+
+def move_to_trash(row) -> None:
+    """Move an item the web app marked to the trash folder, or leave it where it is if that can't be done."""
+    if db.in_use(row["rel"]):
+        return  # being copied, moved or shrunk: once that's done
+    with FILES_LOCK:
+        with db.connect() as conn:
+            if not conn.execute("UPDATE marks SET status = 'moving' WHERE id = ? AND status = 'pending' AND origin IS NULL",
+                                (row["id"],)).rowcount:
+                return  # restored meanwhile
+            row = conn.execute("SELECT * FROM marks WHERE id = ?", (row["id"],)).fetchone()  # a rename may have moved it
+        rel = row["rel"]
+        new, slot = None, None
+        try:
+            path = target_for(rel)
+            if not volumes.is_trash(rel) and (path.exists() or path.is_symlink()) and still_same(path, row) is None:
+                slot = new_slot(path)
+                os.rename(path, slot / path.name)
+                new = rel_of(slot / path.name)
+        except (OSError, ValueError) as exc:
+            if slot is not None:
+                drop_slot(slot)
+            log(f"could not move {rel} to the trash folder, so it waits where it is: {getattr(exc, 'strerror', None) or exc}")
+        with db.connect() as conn:
+            if new:
+                db.rename_marks(rel, new, conn)
+                db.detect_drop(rel, conn)
+            conn.execute("UPDATE marks SET status = 'pending', rel = ?, origin = ? WHERE id = ?",
+                         (new or rel, rel if new else "", row["id"]))
+    if new:
+        log(f"moved to the trash: {rel}")
+
+
+def restore_problem(origin: str) -> str | None:
+    """Why an item can't go back to origin now, or None."""
+    folder = os.path.dirname(origin)
+    if in_trash(folder):
+        return "its folder is in the trash too. Restore that first"
+    if folder and not (ROOT / folder).exists():
+        for row in db.active_marks().values():
+            if row["origin"] and db.under(folder, row["origin"]):
+                return f"its folder “{os.path.basename(row['origin'])}” is in the trash too. Restore that first"
+    return None
+
+
+def run_restore(job) -> None:
+    job_id, rel = job["id"], job["src"]
+    try:
+        with FILES_LOCK:
+            with db.connect() as conn:
+                row = conn.execute("SELECT * FROM marks WHERE rel = ? AND status = 'pending' AND origin != ''", (rel,)).fetchone()
+            path = target_for(rel)
+            if row is None or not (path.exists() or path.is_symlink()):
+                raise ValueError("it's no longer in the trash")
+            problem = restore_problem(row["origin"])
+            if problem:
+                raise ValueError(problem)
+            dest = put_back(path, row["origin"])
+            with db.connect() as conn:
+                conn.execute("DELETE FROM marks WHERE id = ?", (row["id"],))
+                db.rename_marks(rel, dest, conn)
+                conn.execute("UPDATE jobs SET dest = ? WHERE id = ?", (dest, job_id))
+                finish_job(conn, job_id, "done", "Restored.")
+        log(f"restored {row['origin']}" + (f" as {dest}: its name was taken" if dest != row["origin"] else ""))
+    except (OSError, ValueError) as exc:
+        reason = getattr(exc, "strerror", None) or str(exc)
+        with db.connect() as conn:
+            finish_job(conn, job_id, "failed", f"Couldn’t restore it: {reason}.")
+        log(f"could not restore {rel}: {reason}")
+
+
+def recover_trash() -> None:
+    """After a restart: record items that had just been moved to the trash folder, tidy up empty slots, and
+    put back anything else this potato left there (say, because the folder was mapped to another path)."""
+    mine, others = db.potato_id(), 0
+    tops = {ROOT} | {Path(m) for m in volumes.mounts() if ROOT in Path(m).parents}
+    for top in sorted(tops):
+        folder = top / volumes.TRASH
+        if not is_real_dir(folder):
+            continue
+        for info in sorted(folder.glob("*.json")):
+            slot = folder / info.name.removesuffix(".json")
+            try:
+                data = json.loads(info.read_bytes())
+                if data["potato"] != mine:
+                    others += 1
+                    continue
+                inner = os.path.normpath(data["from"])
+                if inner.startswith(("/", "..")) or inner == "." or volumes.is_trash(inner):
+                    raise ValueError("it doesn't say where the item was")
+                items = list(slot.iterdir()) if is_real_dir(slot) else []
+                if not items:
+                    drop_slot(slot)
+                for item in items:
+                    recover_item(item, rel_of(top / inner))
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                log(f"could not look after {info}, so it was left alone: {exc}")
+    if others:
+        log(f"left alone {others} item{'' if others == 1 else 's'} in the trash folder from another potato, or from before "
+            "its database was replaced")
+    with db.connect() as conn:  # stopped before they were moved: they're moved now
+        conn.execute("UPDATE marks SET status = 'pending' WHERE status = 'moving'")
+
+
+def recover_item(item: Path, origin: str) -> None:
+    rel = rel_of(item)
+    if rel in db.active_marks():
+        return
+    with FILES_LOCK:
+        with db.connect() as conn:
+            if conn.execute("UPDATE marks SET status = 'pending', rel = ?, origin = rel WHERE rel = ? AND status = 'moving'",
+                            (rel, origin)).rowcount:
+                db.rename_marks(origin, rel, conn)
+                return
+        if settings.get("read_only"):
+            return  # at the next start
+        dest = put_back(item, origin)
+        with db.connect() as conn:
+            db.rename_marks(rel, dest, conn)
+        log(f"put back {dest}: it was in the trash folder but not on the trash list")
+
+
 def finish(conn, row_id: int, status: str, error: str | None = None) -> None:
     conn.execute("UPDATE marks SET status = ?, last_error = ?, finished_at = ? WHERE id = ?",
                  (status, error, int(time.time()), row_id))
@@ -103,26 +287,34 @@ def process(conn, row) -> None:
     try:
         path = target_for(rel)
         if not path.exists() and not path.is_symlink():
+            if row["origin"]:
+                drop_slot(path.parent)
             finish(conn, row["id"], "done", "already gone")
             log(f"already gone: {rel}")
             return
         reason = still_same(path, row)
         if reason:
             finish(conn, row["id"], "skipped", f"Not deleted: {reason}.")
-            log(f"skipped {rel}: {reason}")
+            log(f"skipped {row['origin'] or rel}: {reason}")
+            if row["origin"]:
+                dest = put_back(path, row["origin"])
+                db.rename_marks(rel, dest, conn)
+                log(f"put back {dest}")
             return
         if path.is_symlink() or not path.is_dir():
             path.unlink()
         else:
             shutil.rmtree(path)
+        if row["origin"]:
+            drop_slot(path.parent)
         finish(conn, row["id"], "done")
-        log(f"deleted {'folder' if row['is_dir'] else 'file'}: {rel}")
+        log(f"deleted {'folder' if row['is_dir'] else 'file'}: {row['origin'] or rel}")
     except (OSError, ValueError) as exc:
         attempts = row["attempts"] + 1
         wait = min(3600, 60 * 2 ** min(attempts, 6))
         conn.execute("UPDATE marks SET status = 'pending', attempts = ?, next_try = ?, last_error = ? WHERE id = ?",
                      (attempts, int(time.time()) + wait, getattr(exc, "strerror", None) or str(exc), row["id"]))
-        log(f"could not delete {rel} (attempt {attempts}, retrying in {wait // 60} min): {exc}")
+        log(f"could not delete {row['origin'] or rel} (attempt {attempts}, retrying in {wait // 60} min): {exc}")
 
 
 def run_once() -> None:
@@ -189,7 +381,7 @@ def free_name(folder: Path, name: str, is_dir: bool) -> Path:
 
 
 def plan(src: Path, src_rel: str, skip: set[str]) -> tuple[list[tuple[str, str]], int]:
-    """What to copy, folders before their contents, leaving out items marked for deletion.
+    """What to copy, folders before their contents, leaving out the trash.
 
     Entries are (path inside src, "dir" | "file" | "link"); links are copied as links.
     """
@@ -204,7 +396,7 @@ def plan(src: Path, src_rel: str, skip: set[str]) -> tuple[list[tuple[str, str]]
         keep = []
         for name in sorted(dirnames):
             rel = (inner / name).as_posix()
-            if f"{src_rel}/{rel}" in skip:
+            if name == volumes.TRASH or f"{src_rel}/{rel}" in skip:
                 continue
             if (base / name).is_symlink():
                 entries.append((rel, "link"))
@@ -329,6 +521,7 @@ def run_job(job) -> None:
                     os.rename(src, dest)  # same mount: instant
                     with db.connect() as conn:
                         db.rename_marks(src_rel, dest_rel, conn)
+                        db.rename_origins(src_rel, dest_rel, conn)
                         finish_job(conn, job_id, "done", "Moved.")
             except OSError as exc:
                 if exc.errno != errno.EXDEV:
@@ -380,17 +573,26 @@ def recover_jobs() -> None:
         src = ROOT / job["src"]
         dest = ROOT / job["dest"] if job["dest"] else None
         src_there = src.exists() or src.is_symlink()
+        if job["kind"] == "restore":  # back in its place or not: recover_trash sees to a slot left empty
+            with db.connect() as conn:
+                if not src_there:
+                    conn.execute("DELETE FROM marks WHERE rel = ? AND origin != ''", (job["src"],))
+                finish_job(conn, job["id"], "failed" if src_there else "done",
+                           "Interrupted by a restart. Try again." if src_there else "Restored.")
+            continue
         if job["kind"] == "rename":  # one rename: done or not, nothing to clean up
             done = not src_there and dest is not None and (dest.exists() or dest.is_symlink())
             with db.connect() as conn:
                 if done:
                     db.rename_marks(job["src"], job["dest"], conn)
+                    db.rename_origins(job["src"], job["dest"], conn)
                     db.rename_shrinks(job["src"], job["dest"], conn)
                 finish_job(conn, job["id"], "done" if done else "failed", "Renamed." if done else "Interrupted by a restart. Try again.")
             continue
         if job["kind"] == "move" and dest is not None and not src_there and (dest.exists() or dest.is_symlink()):
             with db.connect() as conn:
                 db.rename_marks(job["src"], job["dest"], conn)
+                db.rename_origins(job["src"], job["dest"], conn)
                 finish_job(conn, job["id"], "done", "Moved.")
             continue
         if dest is not None and src_there:
@@ -422,10 +624,10 @@ def transfer_loop() -> None:
             time.sleep(5)
 
 
-# ---- Rename ---------------------------------------------------------------------
-# The web app queues a rename and waits for it, so this thread picks renames up within a
-# fraction of a second, apart from the copies and moves (which can take hours). An item
-# is renamed only within its own folder and never over another one.
+# ---- Rename, delete and restore -------------------------------------------------
+# The web app queues a rename or a restore and waits for it, so this thread picks them up within a
+# fraction of a second, apart from the copies and moves (which can take hours), and moves deleted
+# items to the trash folder. An item is renamed only within its own folder and never over another one.
 
 def rename_problem(src: Path, src_rel: str, dest: Path, dest_rel: str) -> str | None:
     """Why src can't be renamed to dest now, or None. The web app checked the same before queueing."""
@@ -457,6 +659,7 @@ def run_rename(job) -> None:
             os.rename(src, dest)
             with db.connect() as conn:  # the trash and the potato queue follow the new name
                 db.rename_marks(src_rel, dest_rel, conn)
+                db.rename_origins(src_rel, dest_rel, conn)
                 db.rename_shrinks(src_rel, dest_rel, conn)
                 finish_job(conn, job_id, "done", "Renamed.")
         log(f"renamed {src_rel} → {dest.name}")
@@ -467,9 +670,11 @@ def run_rename(job) -> None:
         log(f"could not rename {src_rel} to {os.path.basename(dest_rel)}: {reason}")
 
 
-def claim_rename():
+def claim_rename(read_only: bool = False):
+    """The next rename or restore. Read-only mode only holds back renames."""
+    kinds = "('restore')" if read_only else "('rename', 'restore')"
     with db.connect() as conn:
-        job = conn.execute("SELECT * FROM jobs WHERE status = 'pending' AND kind = 'rename' ORDER BY id LIMIT 1").fetchone()
+        job = conn.execute(f"SELECT * FROM jobs WHERE status = 'pending' AND kind IN {kinds} ORDER BY id LIMIT 1").fetchone()
         if job and conn.execute("UPDATE jobs SET status = 'running' WHERE id = ? AND status = 'pending'",
                                 (job["id"],)).rowcount:
             return job
@@ -479,11 +684,14 @@ def claim_rename():
 def rename_loop() -> None:
     while True:
         try:
-            job = None if settings.get("read_only") else claim_rename()
+            read_only = bool(settings.get("read_only"))
+            for row in [] if read_only else db.to_move():
+                move_to_trash(row)
+            job = claim_rename(read_only)
             if job is None:
                 time.sleep(0.25)
                 continue
-            run_rename(job)
+            (run_restore if job["kind"] == "restore" else run_rename)(job)
         except Exception as exc:  # keep going with the next one
             log(f"error in rename: {exc!r}")
             time.sleep(5)
@@ -494,8 +702,9 @@ def rename_loop() -> None:
 # encodes. The video is copied into the work folder (on the cache drive) and encoded there at
 # the lowest CPU priority, so the array disk can rest and other apps come first. The original
 # stays in place and playable throughout. When the new file checks out, it's copied next to the
-# original under a hidden temporary name; then the original is renamed "name.old" and goes to
-# the trash (the usual delay applies), and the new file takes the original's name.
+# original under a hidden temporary name; then the original goes to the trash folder (the usual
+# delay applies), and the new file takes its name. Where there can't be a trash folder, the
+# original waits next to it as "name.old".
 
 PAUSE_POLL = 2   # seconds between looks at the switch while paused
 
@@ -630,7 +839,7 @@ def percent_saved(before: int, after: int) -> str:
 def run_shrink(job) -> None:
     shrink_id, src_rel = job["id"], job["src"]
     progress = ShrinkProgress(shrink_id)
-    jobdir = temp = old = src = None
+    jobdir = temp = old = src = slot = None
     swapped = False
     try:
         opts, min_saving = presets.from_job(job["options"])
@@ -723,7 +932,13 @@ def run_shrink(job) -> None:
         final = folder / out_name
         if out_name != src.name and (final.exists() or final.is_symlink()):
             final = free_name(folder, out_name, False)
-        old = old_name(src)
+        try:
+            with FILES_LOCK:
+                slot = new_slot(src)
+            old = slot / src.name
+        except OSError as exc:
+            log(f"no trash folder for {src_rel}, so its original waits next to it: {exc}")
+            old = old_name(src)
         temp = folder / f".potato-{shrink_id}-{out_name}.part"
         with db.connect() as conn:
             conn.execute("UPDATE shrinks SET temp = ?, old = ?, dest = ? WHERE id = ?",
@@ -733,20 +948,31 @@ def run_shrink(job) -> None:
         if temp.stat().st_size != new_size:
             raise ValueError("the new file didn't copy over completely")
         keep_times(src, temp)
-        # The swap: two renames in the same folder, not cancellable.
-        os.rename(src, old)
+        # The swap: two renames on the same volume, not cancellable.
+        try:
+            os.rename(src, old)
+        except OSError as exc:
+            if slot is None or exc.errno != errno.EXDEV:
+                raise
+            slot, empty, old = None, slot, old_name(src)
+            with db.connect() as conn:
+                conn.execute("UPDATE shrinks SET old = ? WHERE id = ?", (rel_of(old), shrink_id))
+            with FILES_LOCK:
+                drop_slot(empty)
+            os.rename(src, old)
         swapped = True
         os.rename(temp, final)
         temp = None
         saved = percent_saved(before.st_size, new_size)
         note = (f"Saved {saved}: {human(before.st_size)} → {human(new_size)}"
-                + (f", on {hw['name']}" if hw else "") + f". The original is in the trash as “{old.name}”.")
+                + (f", on {hw['name']}" if hw else "") + f". The original is in the trash{'' if slot else f' as “{old.name}”'}.")
         with db.connect() as conn:
-            db.mark(rel_of(old), False, before.st_size, int(before.st_mtime), settings.delete_delay(), conn)
+            db.mark(rel_of(old), False, before.st_size, int(before.st_mtime), settings.delete_delay(), conn,
+                    origin=rel_of(src) if slot else "")
             finish_shrink(conn, shrink_id, "done", note, new_size=new_size)
         renamed = f" → {final.name}" if final.name != src.name else ""
         log(f"shrank {src_rel}{renamed}: {human(before.st_size)} → {human(new_size)} (saved {saved}); "
-            f"the original is in the trash as {old.name}")
+            f"the original is in the trash" + ("" if slot else f" as {old.name}"))
     except Cancelled:
         with db.connect() as conn:
             finish_shrink(conn, shrink_id, "cancelled", "Cancelled. The original was left as it is.")
@@ -764,6 +990,9 @@ def run_shrink(job) -> None:
     finally:
         if temp is not None and (temp.exists() or temp.is_symlink()):
             remove_partial(temp)
+        if slot is not None:
+            with FILES_LOCK:
+                drop_slot(slot)  # only if the original isn't in it
         if jobdir is not None:
             shutil.rmtree(jobdir, ignore_errors=True)
         with RUNNING_LOCK:
@@ -795,9 +1024,12 @@ def recover_shrinks() -> None:
                 os.rename(temp, final)  # crashed between the two renames
             if final.is_file() and not (temp is not None and temp.exists()):
                 st = old.stat()
+                moved = volumes.is_trash(job["old"])
                 with db.connect() as conn:
-                    db.mark(job["old"], False, st.st_size, int(st.st_mtime), settings.delete_delay(), conn)
-                    finish_shrink(conn, job["id"], "done", f"Finished after a restart. The original is in the trash as “{old.name}”.",
+                    db.mark(job["old"], False, st.st_size, int(st.st_mtime), settings.delete_delay(), conn,
+                            origin=job["src"] if moved else "")
+                    finish_shrink(conn, job["id"], "done", "Finished after a restart. The original is in the trash"
+                                  + ("." if moved else f" as “{old.name}”."),
                                   new_size=final.stat().st_size)
                 log(f"finished shrinking {job['src']} after a restart")
                 continue
@@ -889,6 +1121,7 @@ def main() -> None:
         log(f"could not use {problem}")
     recover_jobs()
     recover_shrinks()
+    recover_trash()
     threading.Thread(target=transfer_loop, daemon=True).start()
     threading.Thread(target=rename_loop, daemon=True).start()
     threading.Thread(target=shrink_loop, daemon=True).start()

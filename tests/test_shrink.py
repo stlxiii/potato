@@ -36,12 +36,12 @@ def test_shrink_replaces_original_and_puts_it_in_trash(potato, clips):
     new = media.probe(src)
     assert media.main_video(new)["codec_name"] == "hevc"
     assert abs(media.duration(new) - 4) < 0.5
-    # The original waits in the trash as name.old, unchanged, with the size and time it had.
-    old = src.parent / "Clip.mkv.old"
-    assert digest(old) == before
-    marks = db.active_marks()
-    assert list(marks) == ["Movies/Clip/Clip.mkv.old"]
-    assert (marks["Movies/Clip/Clip.mkv.old"]["size"], marks["Movies/Clip/Clip.mkv.old"]["mtime"]) == (size, mtime)
+    # The original waits in the trash folder under its own name, unchanged, with the size and time it had.
+    old = potato.trashed("Movies/Clip/Clip.mkv")
+    assert digest(old) == before and old.name == "Clip.mkv"
+    assert [p.name for p in src.parent.iterdir()] == ["Clip.mkv"]
+    [mark] = db.active_marks().values()
+    assert (mark["size"], mark["mtime"]) == (size, mtime)
     assert potato.leftovers() == []
     assert db.stats()["saved_bytes"] == size - row["new_size"]
     assert db.stats()["shrunk_count"] == 1
@@ -57,8 +57,7 @@ def test_old_format_becomes_mkv_next_to_it(potato, clips):
     assert not src.exists()
     assert (src.parent / "Old (1999).mkv").is_file()
     assert row["dest"] == "Old (1999)/Old (1999).mkv"
-    assert digest(src.parent / "Old (1999).avi.old") == before
-    assert list(db.active_marks()) == ["Old (1999)/Old (1999).avi.old"]
+    assert digest(potato.trashed("Old (1999)/Old (1999).avi")) == before
 
 
 def test_new_name_taken_gets_a_number_and_the_other_file_is_left_alone(potato, clips):
@@ -74,9 +73,11 @@ def test_new_name_taken_gets_a_number_and_the_other_file_is_left_alone(potato, c
     assert not src.exists()
 
 
-def test_existing_old_file_is_not_overwritten(potato, clips):
+def test_without_a_trash_folder_the_original_waits_next_to_it(potato, clips):
+    """As name.old, or the next free name: an older one isn't overwritten."""
     src = potato.add(clips.big, "Clip.mkv")
     before = digest(src)
+    (potato.root / worker.volumes.TRASH).write_text("something in the way")
     (potato.root / "Clip.mkv.old").write_bytes(b"an older original")
 
     row = potato.shrink("Clip.mkv")
@@ -84,7 +85,26 @@ def test_existing_old_file_is_not_overwritten(potato, clips):
     assert row["status"] == "done", row["note"]
     assert (potato.root / "Clip.mkv.old").read_bytes() == b"an older original"
     assert digest(potato.root / "Clip.mkv.1.old") == before
-    assert list(db.active_marks()) == ["Clip.mkv.1.old"]
+    [mark] = db.active_marks().values()
+    assert (mark["rel"], mark["origin"]) == ("Clip.mkv.1.old", "")   # and it stays there until it's deleted
+    assert "“Clip.mkv.1.old”" in row["note"]
+
+
+def test_trash_folder_on_another_disk_after_all(potato, clips, monkeypatch):
+    """The rename into the trash folder is refused as going to another disk: name.old it is."""
+    src = potato.add(clips.big, "Clip.mkv")
+    before, real = digest(src), os.rename
+
+    def rename(a, b):
+        if worker.volumes.TRASH in str(b):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return real(a, b)
+
+    monkeypatch.setattr(worker.os, "rename", rename)
+    row = potato.shrink("Clip.mkv")
+    assert row["status"] == "done", row["note"]
+    assert digest(potato.root / "Clip.mkv.old") == before
+    assert list(db.active_marks()) == ["Clip.mkv.old"] and potato.leftovers() == []
 
 
 # ---- Encodes that don't make it: the original is kept ------------------------------------
@@ -313,7 +333,7 @@ def test_first_rename_fails(potato, clips, monkeypatch):
     row = potato.shrink("Clip.mkv")
 
     assert row["status"] == "failed"
-    assert calls[0] == (str(src), str(src.parent / "Clip.mkv.old"))
+    assert calls[0][0] == str(src) and f"/{worker.volumes.TRASH}/" in calls[0][1]
     assert_left_alone(potato, src, before)
 
 
@@ -327,23 +347,25 @@ def test_second_rename_fails_puts_original_back(potato, clips, monkeypatch):
 
     assert row["status"] == "failed"
     assert len(calls) == 3   # aside, new file (fails), back
-    assert calls[2] == (str(src.parent / "Clip.mkv.old"), str(src))
+    assert calls[2] == (calls[0][1], str(src))
     assert_left_alone(potato, src, before)
 
 
 def test_original_never_trashed_when_it_cant_be_put_back(potato, clips, monkeypatch):
-    """Both the new file and the way back fail. The original must survive as name.old, and must
-    not be in the trash, so it is never deleted."""
+    """Both the new file and the way back fail. The original must survive in the trash folder without
+    being on the trash list, so it's never deleted, and the next start must put it back."""
     src = potato.add(clips.big, "Clip.mkv")
     before = digest(src)
-    failing_rename(monkeypatch, {2, 3})
+    calls = failing_rename(monkeypatch, {2, 3})
 
     row = potato.shrink("Clip.mkv")
 
     assert row["status"] == "failed"
-    old = src.parent / "Clip.mkv.old"
-    assert digest(old) == before
+    assert digest(calls[0][1]) == before
     assert db.active_marks() == {}
+    worker.recover_shrinks()
+    worker.recover_trash()
+    assert digest(src) == before
     assert potato.leftovers() == []
 
 

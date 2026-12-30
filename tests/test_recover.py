@@ -68,6 +68,23 @@ def test_stopped_after_the_renames_records_it(potato):
     assert potato.row(job)["status"] == "done"
 
 
+def test_stopped_between_the_renames_with_the_original_in_the_trash_folder(potato):
+    src = potato.root / "Clip.mkv"
+    src.write_bytes(b"original")
+    slot = worker.new_slot(src)
+    src.rename(slot / "Clip.mkv")
+    (potato.root / ".potato-1-Clip.mkv.part").write_bytes(b"new")
+    old = worker.rel_of(slot / "Clip.mkv")
+    job = running(potato, "Clip.mkv", ".potato-1-Clip.mkv.part", old, "Clip.mkv")
+
+    worker.recover_shrinks()
+    worker.recover_trash()
+
+    assert src.read_bytes() == b"new"
+    assert potato.trashed("Clip.mkv").read_bytes() == b"original"
+    assert potato.row(job)["status"] == "done"
+
+
 def test_stopped_before_the_swap_cancelling_is_cancelled(potato):
     src = potato.root / "Clip.mkv"
     src.write_bytes(b"original")
