@@ -220,6 +220,8 @@ def safe_path(rel: str = "") -> Path:
     candidate = (ROOT / rel).resolve()
     if candidate != ROOT and ROOT not in candidate.parents:
         raise ValueError("Invalid path")
+    if volumes.is_trash(candidate.relative_to(ROOT).as_posix()):
+        raise ValueError("Invalid path")  # what's in the trash is only reached through its list
     return candidate
 
 
@@ -238,7 +240,7 @@ def item_at(rel_in: str) -> tuple[Path, Path]:
     parent = safe_path(posixpath.dirname(rel_in))
     name = posixpath.basename(rel_in)
     path = parent / name
-    if not name or name in (".", "..") or not (path.exists() or path.is_symlink()):
+    if not name or name in (".", "..", volumes.TRASH) or not (path.exists() or path.is_symlink()):
         raise ValueError("it's no longer there")
     return parent, path
 
@@ -558,6 +560,8 @@ def index():
         subtitle_exts = settings.subtitle_exts()
         items = []
         for path in directory.iterdir():
+            if path.name == volumes.TRASH:
+                continue
             try:
                 st = path.stat()
                 is_dir = path.is_dir()
@@ -607,7 +611,7 @@ def index():
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                skip_home=skip_home is not None,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
-                               writable=writable, trash_count=len(marks),
+                               writable=writable, trash_count=len(marks), any_deleted=any(i["deleted"] for i in items),
                                read_only=read_only(), options=options, sizes_ready=sizes is not None,
                                show_sizes=show_sizes, sizes_locked=size_option["source"] == "env",
                                sizes_sort=settings.get("sizes_sort"), tap_to_type=settings.get("tap_to_type"),
@@ -712,7 +716,7 @@ def mkdir():
         if not can_write(parent):
             raise ValueError("Not a writable folder")
         name = Path(request.form.get("name", "").strip()).name
-        if not name or name in (".", ".."):
+        if not name or name in (".", "..", volumes.TRASH):
             raise ValueError("Invalid name")
         (parent / name).mkdir()
         note(f"created folder: {relative(parent / name)}")
@@ -737,6 +741,8 @@ def new_name(raw: str) -> str:
         raise ValueError("Type a name.")
     if name in (".", "..") or "/" in name or any(unicodedata.category(c) == "Cc" for c in name):
         raise ValueError("Names can't be “.” or “..”, or contain “/” or control characters.")
+    if name == volumes.TRASH:
+        raise ValueError("That's the name of potato's own trash folder.")
     if len(name.encode()) > 255:
         raise ValueError("That name is too long.")
     return name
@@ -791,11 +797,15 @@ def rename_item():
     return jsonify(ok=True, message="The rename is taking longer than usual. Reload in a moment to see it.")
 
 
+TRASH_WAIT = 3  # seconds to wait for the worker to move deleted items; they're hidden from the start anyway
+
+
 @app.route("/delete", methods=["POST"])
 def delete():
-    """Mark one or more items (path, repeated) for deletion. Only worker.py removes them, after the delay."""
+    """Mark one or more items (path, repeated) for deletion. Only worker.py touches them: it moves them to
+    the trash folder at once, and removes them after the delay."""
     paths = request.form.getlist("path")
-    back, marked, failed, blocked = "", [], 0, 0
+    back, marked, rels, failed, blocked = "", [], [], 0, 0
     if read_only():
         flash(READ_ONLY_MESSAGE, "error")
         return redirect(url_for("index", path=posixpath.dirname(paths[0]) if paths else ""))
@@ -811,8 +821,12 @@ def delete():
             db.mark(relative(path), path.is_dir() and not path.is_symlink(), st.st_size, int(st.st_mtime), delay)
             note(f"marked for deletion in {delay_text()}: {relative(path)}")
             marked.append(path.name)
+            rels.append(relative(path))
         except (ValueError, OSError):
             failed += 1
+    deadline = time.monotonic() + TRASH_WAIT
+    while rels and time.monotonic() < deadline and db.being_moved(rels):
+        time.sleep(0.1)
     if marked:
         what = f"“{marked[0]}”" if len(marked) == 1 else f"{len(marked)} items"
         flash(f"{what} will be deleted in {delay_text()}. Until then you can restore "
@@ -825,8 +839,29 @@ def delete():
     return redirect(url_for("index", path=back))
 
 
+def put_back(row) -> tuple[bool, str]:
+    """Ask the worker to put an item in the trash folder back where it was, and wait for the outcome."""
+    name = posixpath.basename(row["origin"])
+    job_id = db.add_restore(row)
+    note(f"restore requested: {row['origin']}")
+    deadline = time.monotonic() + RENAME_WAIT
+    while time.monotonic() < deadline:
+        time.sleep(0.1)
+        job = db.job(job_id)
+        if job["status"] == "done":
+            new = posixpath.basename(job["dest"] or row["origin"])
+            return True, f"Restored “{name}”" + ("." if new == name else f" as “{new}”, because its name was taken.")
+        if job["status"] == "failed":
+            return False, job["note"]
+    db.cancel_job(job_id)
+    if db.job(job_id)["status"] == "cancelled":
+        return False, "The worker didn't answer, so nothing was restored. Check the Log."
+    return True, "The restore is taking longer than usual. Reload in a moment to see it."
+
+
 @app.route("/restore", methods=["POST"])
 def restore():
+    """Take an item (path) out of the trash: the worker moves it back, or, if it's still where it was, it's unmarked."""
     rel = request.form.get("path", "")
     back = posixpath.dirname(rel)
     marks = db.active_marks()
@@ -836,6 +871,8 @@ def restore():
     if db.unmark(rel):
         note(f"restored: {rel}")
         ok, message = True, f"Restored “{posixpath.basename(rel)}”."
+    elif row := db.trashed(rel):
+        ok, message = put_back(row)
     elif parent:
         ok, message = False, f"It's inside “{parent}”, which is marked for deletion. Restore that folder instead."
     else:
@@ -851,11 +888,11 @@ def trash():
     """What's waiting for the cleanup worker, for the trash list."""
     items = []
     for row in db.queue():
-        rel = row["rel"]
+        rel, was = row["rel"], row["origin"] or row["rel"]
         items.append({
             "rel": rel,
-            "name": posixpath.basename(rel),
-            "folder": posixpath.dirname(rel),
+            "name": posixpath.basename(was),
+            "folder": posixpath.dirname(was),
             "is_dir": bool(row["is_dir"]),
             "size_h": "" if row["is_dir"] else human_size(row["size"]),
             "status": row["status"],
@@ -906,7 +943,7 @@ def folders():
             except OSError:
                 continue
             sub = relative(path)
-            if not mark_for(sub, marks):
+            if path.name != volumes.TRASH and not mark_for(sub, marks):
                 subfolders.append({"name": path.name, "path": sub, "hidden": path.name.startswith(".")})
     except OSError:
         pass
@@ -938,7 +975,7 @@ def subfolders(directory: Path) -> list[Path]:
     try:
         for path in directory.iterdir():
             try:
-                if not path.is_symlink() and path.is_dir():
+                if path.name != volumes.TRASH and not path.is_symlink() and path.is_dir():
                     found.append(path)
             except OSError:
                 continue
@@ -967,7 +1004,7 @@ def count_tree(path: Path, marks: dict, version: tuple, now: float) -> int:
             for entry in entries:
                 try:
                     child = Path(entry.path)
-                    if marks and relative(child) in marks:
+                    if entry.name == volumes.TRASH or marks and relative(child) in marks:
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         total += count_tree(child, marks, version, now)

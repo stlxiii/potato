@@ -5,6 +5,7 @@ deletes files or folders on disk.
 """
 import json
 import os
+import secrets
 import sqlite3
 import time
 from pathlib import Path
@@ -14,16 +15,18 @@ DB_PATH = Path(os.environ.get("POTATO_DB", "/config/potato.db"))
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS marks (
     id INTEGER PRIMARY KEY,
-    rel TEXT NOT NULL UNIQUE,        -- path relative to DATA_ROOT
+    rel TEXT NOT NULL UNIQUE,        -- where it is now, relative to DATA_ROOT
     is_dir INTEGER NOT NULL,
     size INTEGER NOT NULL,           -- at marking time; the worker checks it again
     mtime INTEGER NOT NULL,          -- at marking time; the worker checks it again
     marked_at INTEGER NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',   -- pending | deleting | done | skipped
+    status TEXT NOT NULL DEFAULT 'pending',   -- pending | moving | deleting | done | skipped
     attempts INTEGER NOT NULL DEFAULT 0,
     next_try INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
-    finished_at INTEGER
+    finished_at INTEGER,
+    origin TEXT                      -- where it was before worker.py moved it to the trash folder (rel then
+                                     -- points there); NULL: not moved yet; empty: waits where it is
 );
 -- Lines the web app and the worker printed, for the Log page (run.py saves them).
 CREATE TABLE IF NOT EXISTS log (
@@ -34,11 +37,11 @@ CREATE TABLE IF NOT EXISTS log (
     line TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS log_by_source ON log (source, id);
--- Copy, move and rename jobs. The web app queues them; worker.py carries them out.
+-- Copy, move, rename and restore jobs. The web app queues them; worker.py carries them out.
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL,              -- copy | move | rename
-    src TEXT NOT NULL,               -- item to copy or move, relative to DATA_ROOT
+    kind TEXT NOT NULL,              -- copy | move | rename | restore
+    src TEXT NOT NULL,               -- item to copy or move, relative to DATA_ROOT (for a restore, in the trash)
     dest_dir TEXT NOT NULL,          -- folder to put it in
     dest TEXT,                       -- where it ended up (set by the worker; for a rename, the new path)
     is_dir INTEGER NOT NULL,
@@ -62,7 +65,7 @@ CREATE TABLE IF NOT EXISTS shrinks (
     src_size INTEGER NOT NULL DEFAULT 0,
     new_size INTEGER,
     dest TEXT,                       -- the new file, relative to DATA_ROOT
-    old TEXT,                        -- what the original is renamed to while swapping (name.old)
+    old TEXT,                        -- where the original goes in the swap: the trash folder, or name.old
     temp TEXT,                       -- the new file's temporary name next to the original
     created_at INTEGER NOT NULL,
     started_at INTEGER,
@@ -131,7 +134,7 @@ INSERT OR IGNORE INTO stats (key, value)
 _started = False
 LOG_KEEP_ROWS = 20000
 
-ACTIVE = ("pending", "deleting")
+ACTIVE = ("pending", "moving", "deleting")
 
 
 def connect() -> sqlite3.Connection:
@@ -143,6 +146,9 @@ def connect() -> sqlite3.Connection:
     global _started
     conn.executescript(SCHEMA)
     if not _started:
+        if "origin" not in [row["name"] for row in conn.execute("PRAGMA table_info(marks)")]:
+            # From before the trash folder: what's in the trash already waits where it is, as it did.
+            conn.executescript("ALTER TABLE marks ADD COLUMN origin TEXT; UPDATE marks SET origin = '';")
         conn.executescript(STATS_START)
         _started = True
     return conn
@@ -190,30 +196,59 @@ def stats() -> dict[str, int]:
 
 
 def mark(rel: str, is_dir: bool, size: int, mtime: int, delay: int,
-         conn: sqlite3.Connection | None = None) -> None:
+         conn: sqlite3.Connection | None = None, origin: str | None = None) -> None:
     """Mark an item for deletion in delay seconds (or re-mark one that was skipped or already handled).
+    worker.py then moves it to the trash folder, unless origin says that's done (see the marks table).
 
     With conn, the mark joins that connection's transaction.
     """
     now = int(time.time())
     if conn is None:
         with connect() as own:
-            return mark(rel, is_dir, size, mtime, delay, own)
+            return mark(rel, is_dir, size, mtime, delay, own, origin)
     conn.execute(
-        """INSERT INTO marks (rel, is_dir, size, mtime, marked_at, status, next_try)
-           VALUES (?, ?, ?, ?, ?, 'pending', ?)
+        """INSERT INTO marks (rel, is_dir, size, mtime, marked_at, status, next_try, origin)
+           VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)
            ON CONFLICT(rel) DO UPDATE SET is_dir=excluded.is_dir, size=excluded.size,
              mtime=excluded.mtime, marked_at=excluded.marked_at, status='pending', attempts=0,
-             next_try=excluded.next_try, last_error=NULL, finished_at=NULL""",
-        (rel, int(is_dir), size, mtime, now, now + delay),
+             next_try=excluded.next_try, last_error=NULL, finished_at=NULL, origin=excluded.origin""",
+        (rel, int(is_dir), size, mtime, now, now + delay, origin),
     )
 
 
 def unmark(rel: str) -> bool:
-    """Restore an item. Refused while the worker is in the middle of deleting it."""
+    """Restore an item that's still where it was. Refused while the worker is moving or deleting it."""
     with connect() as conn:
-        cur = conn.execute("DELETE FROM marks WHERE rel = ? AND status = 'pending'", (rel,))
+        cur = conn.execute("DELETE FROM marks WHERE rel = ? AND status = 'pending' AND COALESCE(origin, '') = ''", (rel,))
         return cur.rowcount > 0
+
+
+def trashed(rel: str) -> sqlite3.Row | None:
+    """The item in the trash folder at rel, or the last one that was moved there from rel."""
+    with connect() as conn:
+        return conn.execute(
+            "SELECT * FROM marks WHERE status = 'pending' AND origin != '' AND (rel = ? OR origin = ?) "
+            "ORDER BY rel = ? DESC, id DESC LIMIT 1", (rel, rel, rel)).fetchone()
+
+
+def to_move() -> list[sqlite3.Row]:
+    """Marked items the worker hasn't moved to the trash folder yet."""
+    with connect() as conn:
+        return conn.execute("SELECT * FROM marks WHERE status = 'pending' AND origin IS NULL ORDER BY id").fetchall()
+
+
+def being_moved(rels: list[str]) -> bool:
+    """Whether any of these items just marked still waits to be moved to the trash folder."""
+    with connect() as conn:
+        return any(conn.execute("SELECT 1 FROM marks WHERE rel = ? AND origin IS NULL AND status IN ('pending', 'moving')",
+                                (rel,)).fetchone() for rel in rels)
+
+
+def potato_id() -> str:
+    """This potato's own mark on what it puts in a trash folder, in case another one uses the same volume."""
+    with connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('potato_id', ?)", (secrets.token_hex(8),))
+        return conn.execute("SELECT value FROM settings WHERE key = 'potato_id'").fetchone()["value"]
 
 
 def active_marks() -> dict[str, sqlite3.Row]:
@@ -330,7 +365,7 @@ def jobs_view(recent_seconds: int = 600) -> list[sqlite3.Row]:
     """Copies and moves still to do or under way, and ones that finished in the last few minutes."""
     with connect() as conn:
         return conn.execute(
-            f"""SELECT * FROM jobs WHERE kind != 'rename' AND (status IN ({','.join('?' * len(JOB_ACTIVE))}) OR finished_at >= ?)
+            f"""SELECT * FROM jobs WHERE kind IN ('copy', 'move') AND (status IN ({','.join('?' * len(JOB_ACTIVE))}) OR finished_at >= ?)
                 ORDER BY id""",
             (*JOB_ACTIVE, int(time.time()) - recent_seconds),
         ).fetchall()
@@ -410,6 +445,12 @@ def rename_marks(old: str, new: str, conn: sqlite3.Connection) -> None:
     )
 
 
+def rename_origins(old: str, new: str, conn: sqlite3.Connection) -> None:
+    """After a folder is renamed or moved, items deleted from inside it go back there when restored."""
+    conn.execute("UPDATE marks SET origin = ? || substr(origin, ?) WHERE origin > ? AND origin < ?",
+                 (new, len(old) + 1, old + "/", old + "0"))
+
+
 def under(rel: str, top: str) -> bool:
     """Whether rel is top or something inside it."""
     return rel == top or rel.startswith(top + "/")
@@ -440,6 +481,14 @@ def add_rename(src: str, dest: str, is_dir: bool) -> int:
         return conn.execute(
             "INSERT INTO jobs (kind, src, dest_dir, dest, is_dir, created_at) VALUES ('rename', ?, ?, ?, ?, ?)",
             (src, os.path.dirname(src), dest, int(is_dir), int(time.time()))).lastrowid
+
+
+def add_restore(row: sqlite3.Row) -> int:
+    """Queue putting an item in the trash folder back where it was. Returns the job's id."""
+    with connect() as conn:
+        return conn.execute(
+            "INSERT INTO jobs (kind, src, dest_dir, is_dir, created_at) VALUES ('restore', ?, ?, ?, ?)",
+            (row["rel"], os.path.dirname(row["origin"]), row["is_dir"], int(time.time()))).lastrowid
 
 
 def job(job_id: int) -> sqlite3.Row | None:
@@ -490,6 +539,12 @@ def detect_forget(rel: str, conn: sqlite3.Connection | None = None) -> None:
     conn.execute(f"DELETE FROM detect_folders WHERE {where}", args)
     where, args = _inside("folder", rel)
     conn.execute(f"DELETE FROM findings WHERE {where}", args)
+
+
+def detect_drop(rel: str, conn: sqlite3.Connection) -> None:
+    """An item was moved to the trash folder: drop what was found about it, and inside it."""
+    detect_forget(rel, conn)
+    conn.execute("DELETE FROM findings WHERE rel = ?", (rel,))
 
 
 def detect_save(rel: str, mtime_ns: int, checks: str, dirs: list[str], found: list[tuple], gone: list[str]) -> None:

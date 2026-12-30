@@ -121,8 +121,15 @@ def potato(tmp_path, monkeypatch) -> SimpleNamespace:
     def leftovers() -> list[str]:
         """Anything a shrink left behind: work folder contents and hidden temporary files."""
         found = [p.name for p in work.iterdir()]
-        found += [p.relative_to(root).as_posix() for p in root.rglob(".potato-*")]
+        in_use = any(row["origin"] for row in db.active_marks().values())   # the trash folder goes with its last item
+        found += [p.relative_to(root).as_posix() for p in root.rglob(".potato-*")
+                  if not (in_use and p.name == worker.volumes.TRASH)]
         return found
 
+    def trashed(origin: str) -> Path:
+        """Where the item deleted from origin is in the trash folder."""
+        [row] = [row for row in db.active_marks().values() if row["origin"] == origin]
+        return root / row["rel"]
+
     return SimpleNamespace(root=root, work=work, outside=outside, add=add, queue=queue, shrink=shrink,
-                           row=row, leftovers=leftovers)
+                           row=row, leftovers=leftovers, trashed=trashed)

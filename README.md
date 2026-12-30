@@ -143,8 +143,8 @@ To update, pull the new image and create the container again. Your settings stay
    on from there when you turn it back on. If potato restarts in between, that video starts over.
 
 For each video, potato makes a smaller copy in the work folder and checks it. If the copy is at
-least 5% smaller (you can change this), it takes the original's place. The original is renamed
-`name.old` and goes to the trash. It's deleted after 8 hours (Options → Delete after), and until
+least 5% smaller (you can change this), it takes the original's place, and the original goes to the
+trash. It's deleted after 8 hours (Options → Delete after), and until
 then you can restore it from the trash button at the top. While a video is being shrunk, the
 original stays where it is and can still be played.
 
@@ -260,8 +260,9 @@ Other variables:
   rest is shown as it is. Tapping any other file does nothing, and potato never offers a download. Links
   in a Markdown file to other text files open those; pictures show their description instead, and
   HTML in a file is shown as text, never run.
-- **Delete** puts an item in the trash (the trash button at the top right). It's really deleted
-  after the delay set in Options, and until then you can restore it. **Delete now** skips the wait.
+- **Delete** puts an item in the trash (the trash button at the top right): it leaves its folder at once
+  and is really deleted after the delay set in Options. Until then you can restore it to where it
+  was. **Delete now** skips the wait.
 - **Select** (next to Filters) lets you pick several items to copy, move, delete or shrink
   together. Copies and moves run in the background with a progress card. Nothing is ever
   overwritten: if a name is taken, the new item gets a number, as in `file (1).txt`.
@@ -289,8 +290,7 @@ Other variables:
   character, commas between several): files named like `*.nfo`, folders named like `Sample`,
   folders with a video but no file named like `poster.*`, or folders with a video not named like
   `* (????)` (no year at the end).
-- **Filters** shows hidden files and items in the trash, and with detect mode on can show only the
-  things to fix.
+- **Filters** shows hidden files, and with detect mode on can show only the things to fix.
 - **Log** shows everything potato did: deletes, shrinks, copies, sign-ins and errors.
 
 ## How potato keeps your files safe
@@ -299,7 +299,12 @@ Other variables:
   for. A separate background process does the work after checking that each file is still the
   one you picked (same size and date). The image build fails if code that deletes or moves files
   turns up anywhere else.
-- Deleted items wait in the trash. A shrunk video's original waits there as `name.old`.
+- Deleted items wait in a hidden folder called `.potato-trash` at the top of the volume they're on, so moving
+  them there is instant and media servers no longer see them. It goes away when it's empty. If an item can't be
+  moved there, it waits where it is, hidden in potato only (a shrunk video's original as `name.old`).
+- Restoring never overwrites: if the name was taken meanwhile, the restored item gets a number.
+- potato only deletes what's on its trash list. Anything else it finds in its trash folder after a restart
+  goes back where it came from.
 - A shrunk video replaces the original only if it has a video track, the same length, and is
   smaller by the minimum saving, and only if the original hasn't changed in the meantime.
 - If potato restarts in the middle of a job, it cleans up the work folder and starts that video

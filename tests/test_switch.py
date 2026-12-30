@@ -76,7 +76,7 @@ def test_off_pauses_and_on_carries_on(slow):
     slow.thread.join(30)
     assert slow.row(slow.id)["status"] == "done", slow.row(slow.id)["note"]
     assert slow.proc.returncode == 0   # the same ffmpeg finished it
-    assert digest(slow.root / "Clip.mkv.old") == slow.before
+    assert digest(slow.trashed("Clip.mkv")) == slow.before
 
 
 def test_cancel_while_paused(slow):

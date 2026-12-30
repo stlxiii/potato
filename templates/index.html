@@ -199,7 +199,7 @@
       <h2>Filters</h2>
       <label class="switch"><span><b>Show hidden files</b><small>Names starting with a dot</small></span>
         <input type="checkbox" id="show-hidden"><i aria-hidden="true"></i></label>
-      <label class="switch"><span><b>Show deleted files</b><small>Waiting for the cleanup worker. They can still be restored.</small></span>
+      <label class="switch"{% if not any_deleted %} hidden{% endif %}><span><b>Show deleted files</b><small>Ones that couldn’t be moved to the trash folder. They can still be restored.</small></span>
         <input type="checkbox" id="show-deleted"><i aria-hidden="true"></i></label>
       <label class="switch"{% if not detect_on %} hidden{% endif %}><span><b>Only things to fix</b><small>What detect mode found: items that need fixing, and folders with something inside that does.</small></span>
         <input type="checkbox" id="only-flagged"><i aria-hidden="true"></i></label>
@@ -258,7 +258,7 @@
       <p class="note" id="potato-summary"></p>
       <label class="numopt"><span><b>Minimum saving</b><small>Keep the original unless the new file is at least this much smaller</small></span>
         <span class="num"><input type="number" name="min_saving" min="0" max="90" step="1" inputmode="decimal" required><em>%</em></span></label>
-      <p class="note">In the work folder, {{ 'one video at a time' if options | selectattr('option.key', 'equalto', 'shrink_jobs') | map(attribute='value') | first == 1 else 'several videos at a time' }}. Each original stays in place until its smaller version is ready, then goes to the trash as “name.old” for {{ delay_text }}. HDR videos are skipped. Presets, processors and priority are in Options.</p>
+      <p class="note">In the work folder, {{ 'one video at a time' if options | selectattr('option.key', 'equalto', 'shrink_jobs') | map(attribute='value') | first == 1 else 'several videos at a time' }}. Each original stays in place until its smaller version is ready, then goes to the trash for {{ delay_text }}. HDR videos are skipped. Presets, processors and priority are in Options.</p>
       <p class="note err" id="potato-error" hidden></p>
       <div class="row2">
         <button class="btn" type="button" data-close>Cancel</button>
@@ -765,7 +765,7 @@
       if (files && SHOW_SIZES) parts.push(humanSize(bytes));
       if (concealed) parts.push(`${concealed} filtered out`);
       $('#summary').textContent = parts.join(' · ');
-      $('.filter-btn .dot').hidden = !(showHidden.checked || showDeleted.checked || flaggedOnly());
+      $('.filter-btn .dot').hidden = !(showHidden.checked || (showDeleted.checked && rows.some((r) => r.dataset.deleted === '1')) || flaggedOnly());
       emptyBox.hidden = dirs + files > 0;
       $('#empty-text').textContent = q ? `Nothing here matches “${search.value}”.`
         : concealed && flaggedOnly() ? 'Nothing to fix here, as far as detect mode has looked. Turn off “Only things to fix” in Filters to see everything.'
@@ -1054,7 +1054,7 @@
           restoreBtn.addEventListener('click', async () => {
             const r = await post({{ url_for('restore') | tojson }}, { path: it.rel });
             if (!r) return;
-            if (r.ok) trashChanged = true; else toast(r.message || 'Could not restore that item.', 'error');
+            if (r.ok) { trashChanged = true; if (/ as “/.test(r.message)) toast(r.message, 'success'); } else toast(r.message || 'Could not restore that item.', 'error');
             loadTrash();
           });
           acts.append(restoreBtn);
