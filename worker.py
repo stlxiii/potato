@@ -22,6 +22,7 @@ from pathlib import Path
 import db
 import hardware
 import media
+import merging
 import presets
 import settings
 import volumes
@@ -339,7 +340,8 @@ def run_once() -> None:
 # ---- Copy and move --------------------------------------------------------------
 # The web app queues jobs in the database; this thread carries them out one at a time,
 # beside the deleting above. Nothing is ever overwritten: a taken name gets a number, or, when the
-# user said to replace it, what has the name goes to the trash once the new item is ready to take it.
+# user confirmed it, a file with that name goes to the trash once the new one is ready to take its
+# place, and a folder merges with the one that's there.
 # A move within one mount is a rename. Between mounts it is a copy, checked file by
 # file, after which the original goes to the trash like any deleted item.
 
@@ -491,7 +493,7 @@ def finish_job(conn, job_id: int, status: str, note: str) -> None:
 
 
 def to_replace(job, src: Path, folder: Path) -> Path | None:
-    """What this job replaces in folder, or None. ValueError if that can't be moved to the trash now."""
+    """The file this job replaces in folder, or the folder it merges with, or None. ValueError if it can't now."""
     target = folder / src.name
     if not job["replace"] or not (target.exists() or target.is_symlink()) or in_trash(rel_of(target)):
         return None
@@ -499,10 +501,49 @@ def to_replace(job, src: Path, folder: Path) -> Path | None:
         return None
     if is_real_dir(target) and volumes.has_volume(target):
         raise ValueError(f"the “{src.name}” that's already there has a mounted volume inside")
-    busy = db.in_use(rel_of(target))
+    # Before anything is copied; merge_in checks each file again.
+    marks, shrinking = db.active_marks(), db.shrinking()
+    for path in merging.replaced(src, target, lambda p: rel_of(p) in marks):
+        if rel_of(path) in shrinking:
+            raise ValueError(f"the “{path.name}” that's already there is being shrunk. Try again once that's done")
+    busy = db.in_use(rel_of(target), but=job["id"], shrinks=False)
     if busy:
-        raise ValueError(f"the “{src.name}” that's already there can't be replaced now: {busy}")
+        raise ValueError(f"the “{src.name}” that's already there can't be changed now: {busy}")
     return target
+
+
+def merge_in(new: Path, target: Path, job_id: int) -> int:
+    """Move new to target. Files that are there go to the trash, and folders merge, down to their files.
+    Returns how many files were replaced. If something can't move, what did stays where it is now and
+    the rest where it was, so doing it again carries on."""
+    marks = db.active_marks()
+    if rel_of(new) in marks:
+        return 0  # in the trash, waiting where it is
+    there = (target.exists() or target.is_symlink()) and rel_of(target) not in marks
+    if there and is_real_dir(new) != is_real_dir(target):
+        raise merging.mismatch(target.name)
+    if there and is_real_dir(new):
+        count = sum(merge_in(item, target / item.name, job_id) for item in sorted(new.iterdir()) if item.name != volumes.TRASH)
+        try:
+            new.rmdir()
+        except OSError:
+            pass  # something in the trash still waits in it
+        return count
+    busy = db.in_use(rel_of(target), but=job_id) if there else None
+    if busy:
+        raise ValueError(f"the “{target.name}” that's already there can't be replaced now: {busy}")
+    with FILES_LOCK:
+        swap_in(new, target)
+        with db.connect() as conn:
+            db.rename_marks(rel_of(new), rel_of(target), conn)
+    return int(there)
+
+
+def merge_note(count: int, merged: bool) -> str:
+    """What to add to a job's note about what was there."""
+    kept = f"in the trash for {hours(settings.delete_delay())}."
+    return (" Merged with the folder that was there." if merged else "") + (
+        "" if not count else f" The file it replaced is {kept}" if count == 1 else f" The {count} files it replaced are {kept}")
 
 
 def swap_in(new: Path, target: Path) -> None:
@@ -532,6 +573,7 @@ def swap_in(new: Path, target: Path) -> None:
         raise
     with db.connect() as conn:
         db.rename_marks(rel, rel_of(there), conn)
+        conn.execute("DELETE FROM marks WHERE rel = ?", (rel,))  # if it was in the trash, waiting there
         db.mark(rel_of(there), is_dir, st.st_size, int(st.st_mtime), settings.delete_delay(), conn,
                 origin=rel if slot else "")
         db.detect_drop(rel, conn)
@@ -558,8 +600,7 @@ def run_job(job) -> None:
             if src_is_dir and volumes.has_volume(src):
                 raise ValueError("it has a mounted volume inside")
         target = to_replace(job, src, folder)
-        if target is not None:
-            replaced = f" What it replaced is in the trash for {hours(settings.delete_delay())}."
+        merged = target is not None and src_is_dir
         final = target or free_name(folder, src.name, src_is_dir)
         dest_rel = rel_of(final)
         # Written to the database before anything is there, so a restart can clean up a partial copy. A copy
@@ -575,14 +616,15 @@ def run_job(job) -> None:
                     raise OSError(errno.EXDEV, "on another volume")
                 if dest.exists() or dest.is_symlink():
                     raise FileExistsError(errno.EEXIST, "name taken")
+                if target is not None:
+                    replaced = merge_note(merge_in(src, target, job_id), merged)
                 with FILES_LOCK:
-                    if target is not None:
-                        swap_in(src, target)
-                    else:
+                    if target is None:
                         os.rename(src, dest)  # same mount: instant
                     with db.connect() as conn:
                         conn.execute("UPDATE jobs SET dest = ? WHERE id = ?", (dest_rel, job_id))
-                        db.rename_marks(src_rel, dest_rel, conn)
+                        if target is None:
+                            db.rename_marks(src_rel, dest_rel, conn)
                         db.rename_origins(src_rel, dest_rel, conn)
                         finish_job(conn, job_id, "done", "Moved." + replaced)
             except OSError as exc:
@@ -601,9 +643,7 @@ def run_job(job) -> None:
         progress.add(0, force=True)
         verify(src, dest, entries)
         if target is not None:
-            with FILES_LOCK:
-                to_replace(job, src, folder)  # it may be in use by now
-                swap_in(dest, target)
+            replaced = merge_note(merge_in(dest, target, job_id), merged)
             state["created"] = False  # it has its place now: no longer this job's to clean up
         if kind == "copy":
             with db.connect() as conn:  # dest and done together: until it's done, a restart removes what dest names
