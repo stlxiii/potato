@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import io
+import json
 import os
 import posixpath
 import re
@@ -26,6 +27,7 @@ import db
 import detect
 import hardware
 import media
+import merging
 import presets
 import settings
 import volumes
@@ -1232,9 +1234,15 @@ def sizes():
     return jsonify(ok=True, ready=result is not None, sizes=result or {})
 
 
+REPLACED_SHOWN = 100  # files listed before asking; the rest are counted
+
+
 @app.route("/transfer", methods=["POST"])
 def transfer():
-    """Queue copies or moves (kind) of the items (path, repeated) into dest. worker.py does them."""
+    """Queue copies or moves (kind) of the items (path, repeated) into dest. worker.py does them.
+    If dest has items with the same names, nothing is queued: the answer has the files that would be
+    replaced, the folders that would merge and a token. Sending the token back (confirm) says the user
+    agreed to exactly that; if it changed meanwhile, the page asks again."""
     kind = request.form.get("kind")
     if kind not in ("copy", "move"):
         return jsonify(ok=False, error="Unknown action."), 400
@@ -1252,7 +1260,8 @@ def transfer():
         return jsonify(ok=False, error=READ_ONLY_MESSAGE), 409
     if not can_write(dest):
         return jsonify(ok=False, error="Files can't be added to that folder."), 400
-    items, problems = [], []
+    items, problems, replace = [], [], set()
+    replaced, merged, shrinking = [], [], db.shrinking()
     for rel_in in request.form.getlist("path"):
         try:
             parent, path = item_at(rel_in)
@@ -1267,12 +1276,32 @@ def transfer():
                     raise ValueError("it's already in that folder")
                 if not can_remove(path):
                     raise ValueError("it's read-only or has a mounted volume inside, so it can't be moved")
+            there = dest / path.name
+            # Not a conflict: itself or the folder it's in (it gets a number), or something already deleted.
+            if ((there.exists() or there.is_symlink()) and there != path and there not in path.parents
+                    and not mark_for(relative(there), marks) and path.name not in {posixpath.basename(r) for r in replace}):
+                if not can_remove(there):
+                    raise ValueError("the one that's already there is read-only or has a mounted volume inside, so it can't be changed")
+                found = [relative(p) for p in merging.replaced(path, there, lambda p: mark_for(relative(p), marks) is not None)]
+                busy = next((f"“{posixpath.basename(r)}” there is being shrunk. Try again once that's done" for r in found
+                             if r in shrinking), None) or db.in_use(relative(there), shrinks=False)
+                if busy:
+                    raise ValueError(f"the one that's already there can't be changed now: {busy}")
+                replaced += [r[len(dest_rel) + 1:] if dest_rel else r for r in found]
+                if is_dir:
+                    merged.append(path.name)
+                replace.add(rel)
             items.append((rel, is_dir))
         except (ValueError, OSError) as exc:
             problems.append(f"“{posixpath.basename(rel_in)}”: {exc}")
+    token = hashlib.sha256(json.dumps([dest_rel, replaced, merged]).encode()).hexdigest()
+    if replace and request.form.get("confirm") != token:
+        return jsonify(ok=False, confirm=token, replaced=replaced[:REPLACED_SHOWN], replaced_count=len(replaced),
+                       merged=merged, count=len(items)), 409
     if items:
-        db.add_jobs(kind, items, dest_rel)
-        note(f"queued {kind} to {dest_rel or 'Home'}: {', '.join(rel for rel, _ in items)}")
+        db.add_jobs(kind, items, dest_rel, replace)
+        note(f"queued {kind} to {dest_rel or 'Home'}: {', '.join(rel for rel, _ in items)}"
+             + (f"; replacing {len(replaced)} and merging {len(merged)}" if replace else ""))
     return jsonify(ok=bool(items), count=len(items), problems=problems,
                    error=None if items else "Nothing could be " + ("copied." if kind == "copy" else "moved.")), \
         (200 if items else 400)

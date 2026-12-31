@@ -50,7 +50,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     done_bytes INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     finished_at INTEGER,
-    note TEXT                        -- how it went, or why it failed
+    note TEXT,                       -- how it went, or why it failed
+    "replace" INTEGER NOT NULL DEFAULT 0      -- 1: takes the place of a file with its name in dest_dir (that
+                                     -- one goes to the trash), or merges with a folder
 );
 -- Options saved from the Options dialog (see settings.py).
 -- Potato: videos to shrink. The web app queues them; worker.py does them one at a time.
@@ -149,6 +151,8 @@ def connect() -> sqlite3.Connection:
         if "origin" not in [row["name"] for row in conn.execute("PRAGMA table_info(marks)")]:
             # From before the trash folder: what's in the trash already waits where it is, as it did.
             conn.executescript("ALTER TABLE marks ADD COLUMN origin TEXT; UPDATE marks SET origin = '';")
+        if "replace" not in [row["name"] for row in conn.execute("PRAGMA table_info(jobs)")]:
+            conn.executescript('ALTER TABLE jobs ADD COLUMN "replace" INTEGER NOT NULL DEFAULT 0;')
         conn.executescript(STATS_START)
         _started = True
     return conn
@@ -350,13 +354,14 @@ def prune_log(days: float) -> None:
 JOB_ACTIVE = ("pending", "running", "cancelling")
 
 
-def add_jobs(kind: str, items: list[tuple[str, bool]], dest_dir: str) -> int:
-    """Queue a copy or move of each (relative path, is folder) into dest_dir."""
+def add_jobs(kind: str, items: list[tuple[str, bool]], dest_dir: str, replace: set[str] = frozenset()) -> int:
+    """Queue a copy or move of each (relative path, is folder) into dest_dir. The ones in replace take the
+    place of a file with their name there, or merge with a folder; the others get a number if their name is taken."""
     now = int(time.time())
     with connect() as conn:
         conn.executemany(
-            "INSERT INTO jobs (kind, src, dest_dir, is_dir, created_at) VALUES (?, ?, ?, ?, ?)",
-            [(kind, rel, dest_dir, int(is_dir), now) for rel, is_dir in items],
+            'INSERT INTO jobs (kind, src, dest_dir, is_dir, created_at, "replace") VALUES (?, ?, ?, ?, ?, ?)',
+            [(kind, rel, dest_dir, int(is_dir), now, int(rel in replace)) for rel, is_dir in items],
         )
     return len(items)
 
@@ -456,23 +461,37 @@ def under(rel: str, top: str) -> bool:
     return rel == top or rel.startswith(top + "/")
 
 
-def in_use(rel: str) -> str | None:
-    """Why the item at rel can't be renamed now (a copy, move or shrink involves it), or None."""
+def in_use(rel: str, but: int | None = None, shrinks: bool = True) -> str | None:
+    """Why the item at rel can't be renamed now (a copy, move or shrink involves it), or None. Leaves out
+    the copy or move with the id in but, and shrinks if they don't matter."""
     with connect() as conn:
         jobs = conn.execute(
-            f"SELECT src, dest_dir, dest FROM jobs WHERE kind IN ('copy', 'move') AND status IN ({','.join('?' * len(JOB_ACTIVE))})",
+            f"""SELECT id, src, dest_dir, dest, "replace" FROM jobs
+                WHERE kind IN ('copy', 'move') AND status IN ({','.join('?' * len(JOB_ACTIVE))})""",
             JOB_ACTIVE).fetchall()
-        shrinks = conn.execute(
-            "SELECT src, temp, old, dest FROM shrinks WHERE status IN ('running', 'cancelling')").fetchall()
+        running = conn.execute(
+            "SELECT src, temp, old, dest FROM shrinks WHERE status IN ('running', 'cancelling')").fetchall() if shrinks else []
     for job in jobs:
+        if job["id"] == but:
+            continue
+        place = os.path.join(job["dest_dir"], os.path.basename(job["src"]))   # what it replaces or merges with
+        if job["replace"] and (under(place, rel) or under(rel, place)):
+            return "it's being copied or moved. Try again once that's done"
         if (under(job["src"], rel) or under(rel, job["src"]) or under(job["dest_dir"], rel)
                 or (job["dest"] and (under(job["dest"], rel) or under(rel, job["dest"])))):
             return "it's being copied or moved. Try again once that's done"
-    for shrink in shrinks:
+    for shrink in running:
         if any(p and under(p, rel) for p in (shrink["src"], shrink["temp"], shrink["old"], shrink["dest"])):
             return "a video in it is being shrunk. Try again once that's done" if shrink["src"] != rel \
                 else "it's being shrunk. Try again once that's done"
     return None
+
+
+def shrinking() -> set[str]:
+    """The files that videos being shrunk now involve."""
+    with connect() as conn:
+        rows = conn.execute("SELECT src, temp, old, dest FROM shrinks WHERE status IN ('running', 'cancelling')").fetchall()
+    return {rel for row in rows for rel in row if rel}
 
 
 def add_rename(src: str, dest: str, is_dir: bool) -> int:

@@ -236,6 +236,18 @@
     </div>
   </dialog>
 
+  <dialog id="replace" tabindex="-1">
+    <div class="dlg">
+      <h2 id="replace-title"></h2>
+      <p id="replace-text"></p>
+      <ul class="tlist" id="replace-list"></ul>
+      <div class="row2">
+        <button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn danger" type="button" id="replace-go">Replace</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="trash" tabindex="-1">
     <div class="dlg">
       <h2>Scheduled for deletion</h2>
@@ -929,16 +941,56 @@
       $('#picker-note').textContent = note || (shown.length ? '' : 'No folders inside this one.');
       pickGo.disabled = !!note;
     };
-    pickGo.addEventListener('click', async () => {
+    // The chosen folder already has something with the same name: folders merge, and files are replaced.
+    // Ask first. Cancel goes back to the picker, with nothing copied or moved.
+    const replaceDlg = $('#replace');
+    let replaceToken = '';
+    const askReplace = (d) => {
+      replaceToken = d.confirm;
+      const files = d.replaced, n = d.replaced_count, m = d.merged.length;
+      const where = pickPath ? `“${pickPath.split('/').pop()}”` : 'Home';
+      const base = (rel) => rel.split('/').pop();
+      $('#replace-title').textContent = n === 1 ? `Replace “${base(files[0])}”?` : n ? `Replace ${n} files?`
+        : m === 1 ? `Merge “${d.merged[0]}”?` : `Merge ${m} folders?`;
+      const it = n === 1 ? 'it' : 'them';
+      $('#replace-text').textContent = (m === 1 ? `${where} already has a folder called “${d.merged[0]}”, so the two will be merged. `
+          : m ? `${where} already has ${m} folders with the same names, so they’ll be merged. ` : '')
+        + (!n ? 'No file has the same name as one that’s there, so nothing is replaced.'
+          : (m ? `${n === 1 ? 'This file is' : 'These files are'} in both: ` : `${where} already has ${n === 1 ? 'a file with this name' : 'files with these names'}: `)
+            + `if you go on, the old ${n === 1 ? 'one goes' : 'ones go'} to the trash, where you can restore ${it} for ${DELAY_TEXT}.`
+            + (m ? ' Everything else there stays.' : ''));
+      const row = (name, folder) => {
+        const li = document.createElement('li');
+        li.innerHTML = '<span class="ficon k-file"><svg class="i"><use href="#i-file"/></svg></span><span class="t"><b></b><small></small></span>';
+        li.querySelector('b').textContent = name;
+        li.querySelector('small').textContent = folder;
+        return li;
+      };
+      $('#replace-list').replaceChildren(...(n === 1 && !m ? [] : files.map((rel) => row(base(rel), parentOf(rel)))));
+      if (n > files.length) {
+        const li = document.createElement('li');
+        li.textContent = `and ${n - files.length} more`;
+        $('#replace-list').append(li);
+      }
+      const go = $('#replace-go');
+      go.textContent = n ? 'Replace' : 'Merge';
+      go.classList.toggle('danger', !!n); go.classList.toggle('primary', !n);
+      replaceDlg.showModal(); replaceDlg.focus();
+    };
+    $('#replace-go').addEventListener('click', () => { replaceDlg.close(); transfer(replaceToken); });
+    pickGo.addEventListener('click', () => transfer(''));
+    const transfer = async (confirm) => {
       pickGo.disabled = true;
       const body = new URLSearchParams({ kind: pickKind, dest: pickPath });
       pickRows.forEach((r) => body.append('path', r.dataset.rel));
+      if (confirm) body.append('confirm', confirm);
       let d = { ok: false };
       try {
         const res = await fetch({{ url_for('transfer') | tojson }}, { method: 'POST', headers: XHR, body });
         if (res.status === 401) { location.reload(); return; }
         d = await res.json();
       } catch {}
+      if (d.confirm) { pickGo.disabled = false; askReplace(d); return; }
       picker.close();
       if (d.ok) {
         setSelecting(false);
@@ -946,7 +998,7 @@
       }
       if (d.problems && d.problems.length) toast((d.ok ? 'Some items were left out. ' : '') + d.problems.join(' '), 'error');
       else if (!d.ok) toast(d.error || 'Something went wrong. Try again.', 'error');
-    });
+    };
 
     // Copies and moves run in the background worker. Each shows a progress card until it
     // finishes; then the folder reloads if it changed, with the outcome shown after.
@@ -989,8 +1041,9 @@
         } else if (card) {
           card.remove(); jobCards.delete(j.id);
           const verb = j.kind === 'copy' ? 'Copied' : 'Moved';
-          outcomes.push(j.status === 'done' ? [`${verb} “${j.name}” to ${j.dest_dir || 'Home'}.` + (j.note.includes('trash') ? ' The original is in the trash.' : ''), '']
+          outcomes.push(j.status === 'done' ? [`${verb} “${j.name}” to ${j.dest_dir || 'Home'}.` + j.note.replace(/^(Copied|Moved)\./, ''), '']
             : j.status === 'cancelled' ? [`Cancelled: “${j.name}”.`, ''] : [`“${j.name}”: ${j.note}`, 'error']);
+          if (j.note.includes('trash')) loadTrash();  // the number on its button
           if (j.dest_dir === CURRENT || (j.kind === 'move' && parentOf(j.src) === CURRENT)) folderChanged = true;
         }
       }

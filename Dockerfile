@@ -38,7 +38,7 @@ RUN pip install --no-cache-dir "$(grep "^pytest==" /tmp/req/requirements-dev.txt
 
 FROM extras-${EXTRAS}
 
-COPY app.py db.py settings.py volumes.py media.py presets.py hardware.py worker.py detect.py run.py check_delete_isolation.py ./
+COPY app.py db.py settings.py volumes.py merging.py media.py presets.py hardware.py worker.py detect.py run.py check_delete_isolation.py ./
 COPY templates templates
 COPY static static
 

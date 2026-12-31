@@ -264,8 +264,9 @@ Other variables:
   and is really deleted after the delay set in Options. Until then you can restore it to where it
   was. **Delete now** skips the wait.
 - **Select** (next to Filters) lets you pick several items to copy, move, delete or shrink
-  together. Copies and moves run in the background with a progress card. Nothing is ever
-  overwritten: if a name is taken, the new item gets a number, as in `file (1).txt`.
+  together. Copies and moves run in the background with a progress card. If the folder you
+  pick already has something with the same name, potato asks first. Folders are merged: only files that are
+  in both are replaced, and the old ones go to the trash once the new ones are complete.
 - **The ⋯ button** on a file or folder opens everything you can do with it: rename, copy, move,
   shrink or delete. For a video, its format is at the bottom: length, codec, resolution, audio and
   subtitles.
@@ -341,7 +342,7 @@ published name.
   `check_delete_isolation.py` runs during the build and fails it if code that deletes, moves or
   overwrites files appears anywhere but `worker.py` (subfolders included; `tests/` and virtual
   environments are skipped).
-- `volumes.py` knows which folders are mounted, `media.py` builds the ffmpeg commands, `presets.py` holds the presets, `hardware.py` finds
+- `volumes.py` knows which folders are mounted, `merging.py` what a copy or move would replace, `media.py` builds the ffmpeg commands, `presets.py` holds the presets, `hardware.py` finds
   graphics chips, `settings.py` holds the options, and `db.py` holds the SQLite database.
 - `requirements.txt` pins the exact Python packages: raise the versions there to update them.
 - `dev/run-dev.sh` runs a test copy, `potato-dev`, on port 8384 with no password
