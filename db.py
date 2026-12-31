@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     done_bytes INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     finished_at INTEGER,
-    note TEXT                        -- how it went, or why it failed
+    note TEXT,                       -- how it went, or why it failed
+    "replace" INTEGER NOT NULL DEFAULT 0      -- 1: what has its name in dest_dir goes to the trash
 );
 -- Options saved from the Options dialog (see settings.py).
 -- Potato: videos to shrink. The web app queues them; worker.py does them one at a time.
@@ -149,6 +150,8 @@ def connect() -> sqlite3.Connection:
         if "origin" not in [row["name"] for row in conn.execute("PRAGMA table_info(marks)")]:
             # From before the trash folder: what's in the trash already waits where it is, as it did.
             conn.executescript("ALTER TABLE marks ADD COLUMN origin TEXT; UPDATE marks SET origin = '';")
+        if "replace" not in [row["name"] for row in conn.execute("PRAGMA table_info(jobs)")]:
+            conn.executescript('ALTER TABLE jobs ADD COLUMN "replace" INTEGER NOT NULL DEFAULT 0;')
         conn.executescript(STATS_START)
         _started = True
     return conn
@@ -350,13 +353,14 @@ def prune_log(days: float) -> None:
 JOB_ACTIVE = ("pending", "running", "cancelling")
 
 
-def add_jobs(kind: str, items: list[tuple[str, bool]], dest_dir: str) -> int:
-    """Queue a copy or move of each (relative path, is folder) into dest_dir."""
+def add_jobs(kind: str, items: list[tuple[str, bool]], dest_dir: str, replace: set[str] = frozenset()) -> int:
+    """Queue a copy or move of each (relative path, is folder) into dest_dir. The ones in replace take the
+    place of what has their name there; the others get a number if their name is taken."""
     now = int(time.time())
     with connect() as conn:
         conn.executemany(
-            "INSERT INTO jobs (kind, src, dest_dir, is_dir, created_at) VALUES (?, ?, ?, ?, ?)",
-            [(kind, rel, dest_dir, int(is_dir), now) for rel, is_dir in items],
+            'INSERT INTO jobs (kind, src, dest_dir, is_dir, created_at, "replace") VALUES (?, ?, ?, ?, ?, ?)',
+            [(kind, rel, dest_dir, int(is_dir), now, int(rel in replace)) for rel, is_dir in items],
         )
     return len(items)
 

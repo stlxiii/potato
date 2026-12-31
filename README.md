@@ -264,8 +264,9 @@ Other variables:
   and is really deleted after the delay set in Options. Until then you can restore it to where it
   was. **Delete now** skips the wait.
 - **Select** (next to Filters) lets you pick several items to copy, move, delete or shrink
-  together. Copies and moves run in the background with a progress card. Nothing is ever
-  overwritten: if a name is taken, the new item gets a number, as in `file (1).txt`.
+  together. Copies and moves run in the background with a progress card. If the folder you
+  pick already has something with the same name, potato asks before replacing it. What's replaced goes to
+  the trash, once the new item is complete. Folders are replaced whole, not merged.
 - **The ⋯ button** on a file or folder opens everything you can do with it: rename, copy, move,
   shrink or delete. For a video, its format is at the bottom: length, codec, resolution, audio and
   subtitles.

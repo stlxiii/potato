@@ -236,6 +236,18 @@
     </div>
   </dialog>
 
+  <dialog id="replace" tabindex="-1">
+    <div class="dlg">
+      <h2 id="replace-title"></h2>
+      <p id="replace-text"></p>
+      <ul class="tlist" id="replace-list"></ul>
+      <div class="row2">
+        <button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn danger" type="button" id="replace-go">Replace</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="trash" tabindex="-1">
     <div class="dlg">
       <h2>Scheduled for deletion</h2>
@@ -929,16 +941,43 @@
       $('#picker-note').textContent = note || (shown.length ? '' : 'No folders inside this one.');
       pickGo.disabled = !!note;
     };
-    pickGo.addEventListener('click', async () => {
+    // Something in the chosen folder has the same name: ask before it's replaced. Cancel goes back to
+    // the picker, with nothing copied or moved.
+    const replaceDlg = $('#replace');
+    let replaceNames = [];
+    const askReplace = (conflicts, count) => {
+      replaceNames = conflicts.map((c) => c.name);
+      const one = conflicts.length === 1, folders = conflicts.filter((c) => c.is_dir).length;
+      const where = pickPath ? `“${pickPath.split('/').pop()}”` : 'Home';
+      $('#replace-title').textContent = one ? `Replace “${conflicts[0].name}”?` : `Replace ${conflicts.length} items?`;
+      $('#replace-text').textContent = (one ? `${where} already has a ${folders ? 'folder' : 'file'} with this name. `
+          : `${where} already has items with these names${count > conflicts.length ? ` (${conflicts.length} of the ${count} you’re ${pickKind === 'copy' ? 'copying' : 'moving'})` : ''}. `)
+        + `If you go on, ${one ? 'it goes' : 'they go'} to the trash, where you can restore ${one ? 'it' : 'them'} for ${DELAY_TEXT}.`
+        + (folders ? ` ${one ? 'The whole folder is' : 'Folders are'} replaced, not merged: files only in the old one go to the trash too.` : '');
+      $('#replace-list').replaceChildren(...(one ? [] : conflicts.map((c) => {
+        const li = document.createElement('li');
+        li.innerHTML = '<span class="ficon"><svg class="i"><use/></svg></span><span class="t"><b></b></span>';
+        li.querySelector('.ficon').classList.add(c.is_dir ? 'k-folder' : 'k-file');
+        li.querySelector('use').setAttribute('href', c.is_dir ? '#i-folder' : '#i-file');
+        li.querySelector('b').textContent = c.name;
+        return li;
+      })));
+      replaceDlg.showModal(); replaceDlg.focus();
+    };
+    $('#replace-go').addEventListener('click', () => { replaceDlg.close(); transfer(replaceNames); });
+    pickGo.addEventListener('click', () => transfer([]));
+    const transfer = async (replace) => {
       pickGo.disabled = true;
       const body = new URLSearchParams({ kind: pickKind, dest: pickPath });
       pickRows.forEach((r) => body.append('path', r.dataset.rel));
+      replace.forEach((name) => body.append('replace', name));
       let d = { ok: false };
       try {
         const res = await fetch({{ url_for('transfer') | tojson }}, { method: 'POST', headers: XHR, body });
         if (res.status === 401) { location.reload(); return; }
         d = await res.json();
       } catch {}
+      if (d.conflicts) { pickGo.disabled = false; askReplace(d.conflicts, d.count); return; }
       picker.close();
       if (d.ok) {
         setSelecting(false);
@@ -946,7 +985,7 @@
       }
       if (d.problems && d.problems.length) toast((d.ok ? 'Some items were left out. ' : '') + d.problems.join(' '), 'error');
       else if (!d.ok) toast(d.error || 'Something went wrong. Try again.', 'error');
-    });
+    };
 
     // Copies and moves run in the background worker. Each shows a progress card until it
     // finishes; then the folder reloads if it changed, with the outcome shown after.
@@ -989,7 +1028,7 @@
         } else if (card) {
           card.remove(); jobCards.delete(j.id);
           const verb = j.kind === 'copy' ? 'Copied' : 'Moved';
-          outcomes.push(j.status === 'done' ? [`${verb} “${j.name}” to ${j.dest_dir || 'Home'}.` + (j.note.includes('trash') ? ' The original is in the trash.' : ''), '']
+          outcomes.push(j.status === 'done' ? [`${verb} “${j.name}” to ${j.dest_dir || 'Home'}.` + j.note.replace(/^(Copied|Moved)\./, ''), '']
             : j.status === 'cancelled' ? [`Cancelled: “${j.name}”.`, ''] : [`“${j.name}”: ${j.note}`, 'error']);
           if (j.dest_dir === CURRENT || (j.kind === 'move' && parentOf(j.src) === CURRENT)) folderChanged = true;
         }

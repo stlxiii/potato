@@ -1234,7 +1234,9 @@ def sizes():
 
 @app.route("/transfer", methods=["POST"])
 def transfer():
-    """Queue copies or moves (kind) of the items (path, repeated) into dest. worker.py does them."""
+    """Queue copies or moves (kind) of the items (path, repeated) into dest. worker.py does them.
+    If dest has items with the same names, nothing is queued and "conflicts" lists them, until the
+    request names them all (replace, repeated): the user said they can go to the trash."""
     kind = request.form.get("kind")
     if kind not in ("copy", "move"):
         return jsonify(ok=False, error="Unknown action."), 400
@@ -1252,7 +1254,7 @@ def transfer():
         return jsonify(ok=False, error=READ_ONLY_MESSAGE), 409
     if not can_write(dest):
         return jsonify(ok=False, error="Files can't be added to that folder."), 400
-    items, problems = [], []
+    items, problems, conflicts, replace = [], [], [], set()
     for rel_in in request.form.getlist("path"):
         try:
             parent, path = item_at(rel_in)
@@ -1267,12 +1269,26 @@ def transfer():
                     raise ValueError("it's already in that folder")
                 if not can_remove(path):
                     raise ValueError("it's read-only or has a mounted volume inside, so it can't be moved")
+            there = dest / path.name
+            # Not a conflict: itself or the folder it's in (it gets a number), or something already deleted.
+            if ((there.exists() or there.is_symlink()) and there != path and there not in path.parents
+                    and not mark_for(relative(there), marks) and path.name not in [c["name"] for c in conflicts]):
+                if not can_remove(there):
+                    raise ValueError("the one that's already there is read-only or has a mounted volume inside, so it can't be replaced")
+                busy = db.in_use(relative(there))
+                if busy:
+                    raise ValueError(f"the one that's already there can't be replaced now: {busy}")
+                conflicts.append({"name": path.name, "is_dir": there.is_dir() and not there.is_symlink()})
+                replace.add(rel)
             items.append((rel, is_dir))
         except (ValueError, OSError) as exc:
             problems.append(f"“{posixpath.basename(rel_in)}”: {exc}")
+    if {c["name"] for c in conflicts} - set(request.form.getlist("replace")):
+        return jsonify(ok=False, conflicts=conflicts, count=len(items)), 409
     if items:
-        db.add_jobs(kind, items, dest_rel)
-        note(f"queued {kind} to {dest_rel or 'Home'}: {', '.join(rel for rel, _ in items)}")
+        db.add_jobs(kind, items, dest_rel, replace)
+        note(f"queued {kind} to {dest_rel or 'Home'}: {', '.join(rel for rel, _ in items)}"
+             + (f"; replacing {', '.join(c['name'] for c in conflicts)}" if conflicts else ""))
     return jsonify(ok=bool(items), count=len(items), problems=problems,
                    error=None if items else "Nothing could be " + ("copied." if kind == "copy" else "moved.")), \
         (200 if items else 400)
