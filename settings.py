@@ -95,6 +95,9 @@ OPTIONS = [
     Option("delete_delay_hours", "POTATO_DELETE_DELAY_HOURS", "number", 8, "Delete after",
            "How long deleted items wait in the trash before the worker removes them. "
            "Items already in the trash follow the new time.", "hours", 0, 720, 0.5, group="Files"),
+    Option("delete_unasked", "POTATO_DELETE_UNASKED", "switch", False, "Delete without asking",
+           "Delete sends items to the trash right away, without a question first. You can restore them from there, "
+           "unless Delete after is 0: then they're gone for good within seconds."),
     Option("read_only", "POTATO_READ_ONLY", "switch", False, "Read-only mode",
            "No uploads, new folders, copies, moves or deletes. The worker pauses too; "
            "nothing in the trash is removed until you turn this off."),

@@ -617,6 +617,7 @@ def index():
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                skip_home=skip_home is not None,
                                items=items, folder_mark=folder_mark, delay_text=delay_text(),
+                               ask_delete=not settings.get("delete_unasked"),
                                writable=writable, trash_count=len(marks), any_deleted=any(i["deleted"] for i in items),
                                read_only=read_only(), options=options, sizes_ready=sizes is not None,
                                show_sizes=show_sizes, sizes_locked=size_option["source"] == "env",
