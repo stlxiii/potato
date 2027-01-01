@@ -209,6 +209,7 @@ then appears greyed out.
 | Option | Variable | Default |
 | --- | --- | --- |
 | Delete after: how long deleted items wait in the trash | `POTATO_DELETE_DELAY_HOURS` | `8` hours |
+| Delete without asking: Delete sends items to the trash right away, without a question first. With a delay of `0` they're gone for good within seconds | `POTATO_DELETE_UNASKED` (`1` or `0`) | off |
 | Read-only mode: no uploads, new folders, copies, moves or deletes, and shrinking pauses. Restore still works. | `POTATO_READ_ONLY` (`1` or `0`) | off |
 | Show sizes: sizes in the file list and sorting by Largest, the same as the weight button | `POTATO_SHOW_SIZES` (`1` or `0`) | off |
 | Sort by size with sizes: turning sizes on sorts by Largest, turning them off sorts by name (on the device that does it) | `POTATO_SIZES_SORT` (`1` or `0`) | on |

@@ -58,7 +58,7 @@
         {% if writable %}
         <form id="upload-form" method="post" action="{{ url_for('upload', path=rel_path) }}" enctype="multipart/form-data">
           <input id="file-input" class="sr" type="file" name="files" multiple>
-          <label for="file-input" class="btn primary" title="Upload files"><svg class="i"><use href="#i-upload"/></svg><span class="label">Upload</span></label>
+          <label for="file-input" class="btn" title="Upload files"><svg class="i"><use href="#i-upload"/></svg><span class="label">Upload</span></label>
           <noscript><button class="btn" type="submit">Send</button></noscript>
         </form>
         <button class="btn" type="button" data-open="newfolder" title="New folder"><svg class="i"><use href="#i-plus-folder"/></svg><span class="label">New folder</span></button>
@@ -480,7 +480,7 @@
   <script nonce="{{ nonce }}">
   (() => {
     const $ = (s, el = document) => el.querySelector(s);
-    const DELAY_TEXT = {{ delay_text | tojson }};
+    const DELAY_TEXT = {{ delay_text | tojson }}, ASK_DELETE = {{ ask_delete | tojson }};
     const READ_ONLY = {{ read_only | tojson }};
     const list = $('#list');
     const crumbs = $('.crumbs'); crumbs.scrollLeft = crumbs.scrollWidth; // show the current folder
@@ -554,6 +554,7 @@
     // instead: the name of a file that stays, when deleting is offered in place of a rename.
     const openConfirm = (chosen, instead = '') => {
       $('#confirm-paths').replaceChildren(...chosen.map((r) => Object.assign(document.createElement('input'), { type: 'hidden', name: 'path', value: r.dataset.rel })));
+      if (!ASK_DELETE && !instead) { confirmDlg.querySelector('form').requestSubmit(); return; }
       if (chosen.length === 1) {
         const row = chosen[0], dir = row.dataset.dir === '1';
         $('#confirm-title').textContent = `Delete “${row.dataset.name}”` + (instead ? ' instead?' : '?');
