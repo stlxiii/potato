@@ -52,7 +52,9 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
   .chip .long { display: none; }
 }
 
-.crumbs { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 0 0 2px; white-space: nowrap; }
+.path { display: flex; align-items: center; gap: 4px; }   /* the up button stays put while the path scrolls */
+.path .btn { flex: none; }
+.crumbs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 0 0 2px; white-space: nowrap; }
 .crumbs::-webkit-scrollbar { display: none; }
 /* Tall links, so a tap meant for the path doesn't land on the buttons above. */
 .crumbs a { padding: 0 10px; line-height: 48px; border-radius: 8px; color: var(--muted); }

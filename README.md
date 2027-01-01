@@ -272,6 +272,7 @@ Other variables:
   shrink or delete. For a video, its format is at the bottom: length, codec, resolution, audio and
   subtitles.
 - If the main page would show nothing but one mounted folder, potato opens that folder instead.
+- **The arrow** left of the path goes up to the parent folder, from anywhere in the list.
 - **Upload** and **New folder** appear in folders potato can write to. An upload waits in the work
   folder until it's complete, and is refused if there isn't enough room for it.
 - **The weight button** at the top right turns sizes on and off for the whole app. They're off at
