@@ -290,6 +290,7 @@ def process(conn, row) -> None:
         if not path.exists() and not path.is_symlink():
             if row["origin"]:
                 drop_slot(path.parent)
+            db.forget_item(rel, conn)
             finish(conn, row["id"], "done", "already gone")
             log(f"already gone: {rel}")
             return
@@ -308,6 +309,7 @@ def process(conn, row) -> None:
             shutil.rmtree(path)
         if row["origin"]:
             drop_slot(path.parent)
+        db.forget_item(rel, conn)
         finish(conn, row["id"], "done")
         log(f"deleted {'folder' if row['is_dir'] else 'file'}: {row['origin'] or rel}")
     except (OSError, ValueError) as exc:
@@ -657,6 +659,7 @@ def run_job(job) -> None:
             with db.connect() as conn:  # one transaction: the copy is done and the original is in the trash
                 conn.execute("UPDATE jobs SET dest = ? WHERE id = ?", (dest_rel, job_id))
                 db.mark(src_rel, src_is_dir, st.st_size, int(st.st_mtime), seconds, conn)
+                db.copy_checked(src_rel, dest_rel, conn)
                 finish_job(conn, job_id, "done", f"Moved. The original is in the trash for {delay}." + replaced)
             log(f"moved {src_rel} → {dest_rel} ({human(total)}); the original is in the trash for {delay}")
     except Cancelled:
@@ -944,6 +947,14 @@ def finish_shrink(conn, shrink_id: int, status: str, note: str, **fields) -> Non
         db.count_shrink(conn, shrink_id)
 
 
+def keep_checked(src: str, old: str, final: str, conn) -> None:
+    """What was marked as checked about a shrunk video goes for the new file, and for its original in the trash."""
+    db.copy_checked(src, old, conn)
+    if final != src:
+        db.copy_checked(src, final, conn)
+        db.forget_item(src, conn)
+
+
 def percent_saved(before: int, after: int) -> str:
     return f"{100 * (before - after) / before:.0f}%" if before else "0%"
 
@@ -1081,6 +1092,7 @@ def run_shrink(job) -> None:
         with db.connect() as conn:
             db.mark(rel_of(old), False, before.st_size, int(before.st_mtime), settings.delete_delay(), conn,
                     origin=rel_of(src) if slot else "")
+            keep_checked(src_rel, rel_of(old), rel_of(final), conn)
             finish_shrink(conn, shrink_id, "done", note, new_size=new_size)
         renamed = f" → {final.name}" if final.name != src.name else ""
         log(f"shrank {src_rel}{renamed}: {human(before.st_size)} → {human(new_size)} (saved {saved}); "
@@ -1140,6 +1152,7 @@ def recover_shrinks() -> None:
                 with db.connect() as conn:
                     db.mark(job["old"], False, st.st_size, int(st.st_mtime), settings.delete_delay(), conn,
                             origin=job["src"] if moved else "")
+                    keep_checked(job["src"], job["old"], job["dest"], conn)
                     finish_shrink(conn, job["id"], "done", "Finished after a restart. The original is in the trash"
                                   + ("." if moved else f" as “{old.name}”."),
                                   new_size=final.stat().st_size)

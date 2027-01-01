@@ -269,7 +269,8 @@ def test_opening_a_folder_sends_detect_there_first(web):
 
 def test_the_page_can_ask_what_was_found(web):
     d = web.client.get("/detect", query_string={"path": "Movies"}).get_json()
-    assert d == {"ok": True, "on": True, "flags": {}, "inside": ["Movies/Film (2020)", "Movies/Other"]}
+    assert d == {"ok": True, "on": True, "flags": {}, "inside": ["Movies/Film (2020)", "Movies/Other"],
+                 "checked": {}, "checked_inside": []}
     d = web.client.get("/detect", query_string={"path": ""}).get_json()
     assert d["flags"] == {"top.part": [detect.CHECKS["partial"].message]} and d["inside"] == ["Movies"]
     assert web.client.get("/detect", query_string={"path": "../outside"}).status_code == 400

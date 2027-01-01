@@ -408,6 +408,7 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .row.flag-inside:hover { background: color-mix(in srgb, var(--flag-soft) 85%, var(--text) 4%); }
 .flags { list-style: none; margin: 0 0 12px; padding: 10px 12px; display: grid; gap: 6px; border-radius: 12px;
   background: var(--flag-bg); color: var(--flag-text); border-left: 4px solid var(--flag); font-size: .9375rem; }
+.flags.checked { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); border-left-color: var(--muted); }
 .row.flag.selected, .row.flag-inside.selected { background: color-mix(in srgb, var(--accent) 14%, var(--flag-bg)); }
 
 /* Options: a bigger window with tabs; the list scrolls between the tabs and the Save button */

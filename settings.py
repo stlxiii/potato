@@ -128,6 +128,10 @@ OPTIONS = [
     Option("detect_season", "POTATO_DETECT_SEASON", "switch", False, "Episodes in the wrong season",
            "Videos and subtitles named for another season than their folder's, like S03E05 in Season 2. "
            "Names without a number like S03E05 are left alone.", section="detect"),
+    Option("detect_nosubs", "POTATO_DETECT_NOSUBS", "switch", False, "Videos without subtitles",
+           "Videos with no subtitles inside and no subtitle file named like them. Any language counts, but "
+           "forced ones don't. potato has to open each video once, a few hours on a big library, which keeps the "
+           "disks awake. After that it only opens new and changed ones.", section="detect"),
     Option("shrink_on", "POTATO_SHRINK_ON", "switch", True, "Shrink videos",
            "Off pauses the video being shrunk where it is, and the others wait. Back on, it carries on "
            "from there. The switch in the potato queue does the same.", section="potato", group="Queue"),
