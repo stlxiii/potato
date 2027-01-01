@@ -120,7 +120,7 @@
           data-kind="{{ item.kind }}" data-size="{{ item.size }}" data-size-h="{{ item.size_h }}" data-mtime="{{ item.mtime }}"
           data-hidden="{{ 1 if item.hidden else 0 }}" data-deleted="{{ 1 if item.deleted else 0 }}" data-own-mark="{{ 1 if item.own_mark else 0 }}"
           data-removable="{{ 1 if item.removable else 0 }}" data-shrinkable="{{ 1 if item.shrinkable else 0 }}" data-mounted="{{ item.mounted }}"
-          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"{% if item.flags %} data-flags="{{ item.flags | join('\n') }}"{% endif %}{% if item.viewable %} data-view="{{ url_for('view', path=item.rel) }}"{% endif %}{% if item.subtitle %} data-subtitle="{{ item.subtitle }}"{% endif %}>
+          data-purge-at="{{ item.purge_at }}" data-error="{{ item.mark_error }}"{% if item.flags %} data-flags="{{ item.flags | join('\n') }}"{% endif %}{% if item.checked %} data-checked="{{ item.checked | join('\n') }}"{% endif %}{% if item.checked_inside %} data-checked-inside="1"{% endif %}{% if item.viewable %} data-view="{{ url_for('view', path=item.rel) }}"{% endif %}{% if item.subtitle %} data-subtitle="{{ item.subtitle }}"{% endif %}>
         {% if item.is_dir %}
         <a class="row-main" href="{{ url_for('index', path=item.rel) }}">
         {% elif item.viewable %}
@@ -166,7 +166,10 @@
         <div style="min-width:0"><h2 id="sheet-name"></h2><p id="sheet-meta"></p></div>
       </div>
       <ul class="flags" id="sheet-flags" hidden></ul>
+      <ul class="flags checked" id="sheet-checked" hidden></ul>
       <div class="stack">
+        <button class="btn" type="button" id="sheet-check"><svg class="i"><use href="#i-check"/></svg><span></span></button>
+        <button class="btn" type="button" id="sheet-uncheck"><svg class="i"><use href="#i-restore"/></svg><span></span></button>
         <a class="btn" id="sheet-view" href="#"><svg class="i"><use href="#i-view"/></svg>View</a>
         <button class="btn" type="button" id="sheet-rename"><svg class="i"><use href="#i-rename"/></svg>Rename…</button>
         <button class="btn" type="button" id="sheet-like"><svg class="i"><use href="#i-subtitles"/></svg>Rename like…</button>
@@ -627,10 +630,24 @@
       const note = $('#sheet-note');
       note.hidden = !why;
       note.textContent = why;
-      const flags = $('#sheet-flags'), found = row.dataset.flags ? row.dataset.flags.split('\n') : [];
-      if (!found.length && row.classList.contains('flag-inside')) found.push('Something inside this folder needs fixing: open it to see what.');
-      flags.replaceChildren(...found.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
-      flags.hidden = !found.length;
+      // What detect mode found, and what was marked as checked: about the item itself first, then inside it.
+      const flagged = row.classList.contains('flag'), inside = row.classList.contains('flag-inside');
+      const checked = !!row.dataset.checked, checkedInside = row.dataset.checkedInside === '1';
+      const list = (el, lines) => {
+        el.replaceChildren(...lines.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
+        el.hidden = !lines.length;
+      };
+      list($('#sheet-flags'), flagged ? row.dataset.flags.split('\n')
+        : inside ? ['Something inside this folder needs fixing: open it to see what.'] : []);
+      list($('#sheet-checked'), checked ? row.dataset.checked.split('\n').map((t) => 'Marked as checked. ' + t)
+        : checkedInside ? ['Some things inside this folder are marked as checked.'] : []);
+      const check = $('#sheet-check'), uncheck = $('#sheet-uncheck');
+      check.hidden = deleted || !(flagged || inside);
+      check.dataset.inside = flagged ? '0' : '1';
+      check.querySelector('span').textContent = flagged ? 'Mark as checked' : 'Mark everything inside as checked';
+      uncheck.hidden = deleted || !(checked || checkedInside);
+      uncheck.dataset.inside = checked ? '0' : '1';
+      uncheck.querySelector('span').textContent = checked ? 'Undo “checked”' : 'Undo “checked” for everything inside';
       showSpecs(row);
       sheet.showModal(); sheet.focus();
     };
@@ -1444,28 +1461,48 @@
       }
       location.reload();
     });
-    const showFlags = (flags, inside) => {
-      const deeper = new Set(inside);
+    const showFlags = ({ flags, inside, checked, checked_inside }) => {
+      const deeper = new Set(inside), deeperChecked = new Set(checked_inside);
       rows.forEach((r) => {
         const found = flags[r.dataset.rel];
         r.classList.toggle('flag', !!found);
         r.classList.toggle('flag-inside', !found && deeper.has(r.dataset.rel));
         if (found) r.dataset.flags = found.join('\n'); else delete r.dataset.flags;
+        const done = checked[r.dataset.rel];
+        if (done) r.dataset.checked = done.join('\n'); else delete r.dataset.checked;
+        if (deeperChecked.has(r.dataset.rel)) r.dataset.checkedInside = '1'; else delete r.dataset.checkedInside;
       });
       if (flaggedOnly()) applyFilter();
     };
-    const watchDetect = async () => {
-      if (!document.hidden) {
-        try {
-          const res = await fetch({{ url_for('detect_state') | tojson }} + '?path=' + encodeURIComponent(CURRENT), { headers: XHR });
-          if (res.status === 401) return;
-          const d = await res.json();
-          if (d.ok && !d.on) return;  // turned off meanwhile, on another device
-          if (d.ok) showFlags(d.flags, d.inside);
-        } catch {}
-      }
-      setTimeout(watchDetect, 5000);
+    let detectAsked = 0;
+    const askDetect = async () => {  // false once detect mode is off, or this device is signed out
+      const mine = ++detectAsked;
+      try {
+        const res = await fetch({{ url_for('detect_state') | tojson }} + '?path=' + encodeURIComponent(CURRENT), { headers: XHR });
+        if (res.status === 401) return false;
+        const d = await res.json();
+        if (d.ok && !d.on) return false;  // turned off meanwhile, on another device
+        if (d.ok && mine === detectAsked) showFlags(d);  // not an answer from before something was marked
+      } catch {}
+      return true;
     };
+    const watchDetect = async () => {
+      if (document.hidden || await askDetect()) setTimeout(watchDetect, 5000);
+    };
+    const markChecked = async (button, on) => {
+      const row = current, inside = button.dataset.inside;
+      sheet.close();
+      let r = null;
+      try { r = await post({{ url_for('mark_checked') | tojson }}, { path: row.dataset.rel, on, inside }); } catch {}
+      if (!r || !r.ok) { toast((r && r.error) || 'Couldn’t save that. Try again.', 'error'); return; }
+      await askDetect();
+      const n = r.count, many = inside === '1' ? n + (n === 1 ? ' item' : ' items') + ' inside ' : '';
+      toast(!n ? 'Nothing to change: detect mode has looked again since.'
+        : on === '1' ? (many ? many + 'marked as checked.' : 'Marked as checked.')
+        : many ? many + 'no longer marked as checked.' : 'No longer marked as checked.');
+    };
+    $('#sheet-check').addEventListener('click', (e) => markChecked(e.currentTarget, '1'));
+    $('#sheet-uncheck').addEventListener('click', (e) => markChecked(e.currentTarget, '0'));
     if (DETECT_ON && DETECT_CHECKS) setTimeout(watchDetect, 2000);
 
     // Presets (Options → Potato): built-in ones can only be duplicated; your own can be edited and

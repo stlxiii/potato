@@ -103,6 +103,25 @@ CREATE TABLE IF NOT EXISTS findings (
     PRIMARY KEY (rel, check_id)
 );
 CREATE INDEX IF NOT EXISTS findings_folder ON findings (folder);
+-- Videos without a subtitle file next to them, for the check that opens videos to look for subtitles
+-- inside. What it saw stands until the file's size or time changes.
+CREATE TABLE IF NOT EXISTS detect_videos (
+    rel TEXT PRIMARY KEY,
+    folder TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    state TEXT,                      -- NULL: not opened yet; yes, no, or error when it couldn't be read
+    at INTEGER NOT NULL DEFAULT 0    -- when it was opened
+);
+CREATE INDEX IF NOT EXISTS detect_videos_folder ON detect_videos (folder);
+CREATE INDEX IF NOT EXISTS detect_videos_state ON detect_videos (state);
+-- Problems you marked as checked: detect mode no longer shows them on that item.
+CREATE TABLE IF NOT EXISTS checked (
+    rel TEXT NOT NULL,
+    check_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (rel, check_id)
+);
 -- Your own checks for detect mode (Options → Detect): see detect.CUSTOM_KINDS.
 CREATE TABLE IF NOT EXISTS custom_checks (
     id INTEGER PRIMARY KEY,
@@ -443,11 +462,38 @@ def clear_shrinks() -> int:
 
 
 def rename_marks(old: str, new: str, conn: sqlite3.Connection) -> None:
-    """After a folder is renamed into place, keep the marks of items inside it pointing at them."""
+    """After an item is renamed or moved into place, keep what's known about it, and the marks of items
+    inside it, pointing at them."""
+    follow(old, new, conn)
     conn.execute(
         "UPDATE marks SET rel = ? || substr(rel, ?) WHERE rel LIKE ? ESCAPE '\\' AND status IN ('pending', 'deleting')",
         (new, len(old) + 1, old.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"),
     )
+
+
+def follow(old: str, new: str, conn: sqlite3.Connection) -> None:
+    """What you marked as checked, and what detect mode saw inside videos, goes along with an item."""
+    cut, where = len(old) + 1, "rel > ? AND rel < ?"
+    inside = (old + "/", old + "0")
+    conn.execute("UPDATE OR REPLACE checked SET rel = ? WHERE rel = ?", (new, old))
+    conn.execute(f"UPDATE OR REPLACE checked SET rel = ? || substr(rel, ?) WHERE {where}", (new, cut, *inside))
+    conn.execute("UPDATE OR REPLACE detect_videos SET rel = ?, folder = ? WHERE rel = ?", (new, new.rpartition("/")[0], old))
+    conn.execute(f"UPDATE OR REPLACE detect_videos SET rel = ? || substr(rel, ?), folder = ? || substr(folder, ?) WHERE {where}",
+                 (new, cut, new, cut, *inside))
+
+
+def copy_checked(old: str, new: str, conn: sqlite3.Connection) -> None:
+    """Mark what's at new (and inside it) as checked where old is."""
+    where, args = _inside("rel", old)
+    conn.execute(f"INSERT OR IGNORE INTO checked (rel, check_id, at) SELECT ? || substr(rel, ?), check_id, at FROM checked WHERE {where}",
+                 (new, len(old) + 1, *args))
+
+
+def forget_item(rel: str, conn: sqlite3.Connection) -> None:
+    """An item is deleted for good: something new with its name starts afresh."""
+    where, args = _inside("rel", rel)
+    conn.execute(f"DELETE FROM checked WHERE {where}", args)
+    conn.execute(f"DELETE FROM detect_videos WHERE {where}", args)
 
 
 def rename_origins(old: str, new: str, conn: sqlite3.Connection) -> None:
@@ -524,6 +570,10 @@ def rename_shrinks(old: str, new: str, conn: sqlite3.Connection) -> None:
 
 
 # ---- Detect mode ----------------------------------------------------------------------------
+NO_SUBTITLES = "nosubs"   # the check that opens videos (detect.CHECKS)
+CHECKED = "EXISTS (SELECT 1 FROM checked c WHERE c.rel = f.rel AND c.check_id = f.check_id)"
+
+
 # Paths inside a folder are found by range: everything after "folder/" and before "folder0"
 # ("0" comes right after "/"), which needs no escaping, unlike LIKE.
 
@@ -558,17 +608,32 @@ def detect_forget(rel: str, conn: sqlite3.Connection | None = None) -> None:
     conn.execute(f"DELETE FROM detect_folders WHERE {where}", args)
     where, args = _inside("folder", rel)
     conn.execute(f"DELETE FROM findings WHERE {where}", args)
+    conn.execute(f"DELETE FROM detect_videos WHERE {where}", args)
 
 
 def detect_drop(rel: str, conn: sqlite3.Connection) -> None:
     """An item was moved to the trash folder: drop what was found about it, and inside it."""
     detect_forget(rel, conn)
     conn.execute("DELETE FROM findings WHERE rel = ?", (rel,))
+    conn.execute("DELETE FROM detect_videos WHERE rel = ?", (rel,))
 
 
-def detect_save(rel: str, mtime_ns: int, checks: str, dirs: list[str], found: list[tuple], gone: list[str]) -> None:
-    """What one look at a folder found: found holds (item, check, detail); gone, subfolders no longer there."""
+def detect_save(rel: str, mtime_ns: int, checks: str, dirs: list[str], found: list[tuple], gone: list[str],
+                videos: dict[str, tuple[int, int]] | None = None) -> None:
+    """What one look at a folder found: found holds (item, check, detail); gone, subfolders no longer there;
+    videos, the ones to open to look for subtitles ({item: (size, mtime_ns)}), or None with that check off."""
     with connect() as conn:
+        if videos is not None:
+            known = {r["rel"]: r for r in conn.execute("SELECT * FROM detect_videos WHERE folder = ?", (rel,))}
+            rows = []
+            for item, (size, changed) in videos.items():
+                was = known.get(item)
+                same = was is not None and (was["size"], was["mtime_ns"]) == (size, changed)
+                rows.append((item, rel, size, changed, was["state"] if same else None, was["at"] if same else 0))
+            conn.execute("DELETE FROM detect_videos WHERE folder = ?", (rel,))
+            conn.executemany("INSERT OR REPLACE INTO detect_videos (rel, folder, size, mtime_ns, state, at) "
+                             "VALUES (?, ?, ?, ?, ?, ?)", rows)
+            found = found + [(row[0], NO_SUBTITLES, row[4]) for row in rows if row[4] in ("no", "error")]
         for sub in gone:
             detect_forget(sub, conn)
         conn.execute("DELETE FROM findings WHERE folder = ?", (rel,))
@@ -578,8 +643,64 @@ def detect_save(rel: str, mtime_ns: int, checks: str, dirs: list[str], found: li
                      (rel, mtime_ns, checks, json.dumps(dirs, ensure_ascii=False)))
 
 
+# Videos still to open: new or changed ones, and after a while the ones that couldn't be read. Not what's
+# in the trash folder, whose videos keep what was seen in them for when they're restored.
+TO_OPEN = "(state IS NULL OR (state = 'error' AND at < ?)) AND '/' || rel NOT LIKE '%/.potato-trash/%'"
+
+
+def next_video(folder: str, retry_before: float, only: bool = False) -> sqlite3.Row | None:
+    """The next video to open: one in folder first, then inside it, then by path (or, with only, none)."""
+    where, args = _inside("folder", folder)
+    with connect() as conn:
+        return conn.execute(f"SELECT * FROM detect_videos WHERE {TO_OPEN} {f'AND {where}' if only else ''} "
+                            f"ORDER BY folder = ? DESC, CASE WHEN {where} THEN 0 ELSE 1 END, rel LIMIT 1",
+                            (int(retry_before), *(args if only else ()), folder, *args)).fetchone()
+
+
+def videos_to_open(retry_before: float) -> int:
+    with connect() as conn:
+        return conn.execute(f"SELECT COUNT(*) FROM detect_videos WHERE {TO_OPEN}", (int(retry_before),)).fetchone()[0]
+
+
+def video_opened(row: sqlite3.Row, state: str | None) -> None:
+    """Save what was seen inside a video; None when it's gone or has changed since it was listed. Nothing is
+    saved for one that was moved meanwhile: it's opened where it is now."""
+    key = (row["rel"], row["size"], row["mtime_ns"])
+    with connect() as conn:
+        if state is None:
+            conn.execute("DELETE FROM detect_videos WHERE rel = ? AND size = ? AND mtime_ns = ?", key)
+            conn.execute("DELETE FROM detect_folders WHERE rel = ?", (row["folder"],))  # so it's listed again
+        elif conn.execute("UPDATE detect_videos SET state = ?, at = ? WHERE rel = ? AND size = ? AND mtime_ns = ?",
+                          (state, int(time.time()), *key)).rowcount:
+            conn.execute("DELETE FROM findings WHERE rel = ? AND check_id = ?", (row["rel"], NO_SUBTITLES))
+            if state != "yes":
+                conn.execute("INSERT INTO findings (rel, check_id, folder, detail) VALUES (?, ?, ?, ?)",
+                             (row["rel"], NO_SUBTITLES, row["folder"], state))
+
+
+def set_checked(rel: str, checks: list[str], inside: bool, on: bool) -> int:
+    """Mark what was found about an item (or about everything inside it) as checked, or take that back.
+    Returns how many items it changed something for."""
+    if not checks:
+        return 0
+    where, args = ("(rel > ? AND rel < ?)", (rel + "/", rel + "0")) if inside else ("rel = ?", (rel,))
+    where += f" AND check_id IN ({','.join('?' * len(checks))})"
+    args = (*args, *checks)
+    with connect() as conn:
+        if on:
+            where += " AND NOT " + CHECKED
+            rows = conn.execute(f"SELECT rel, check_id FROM findings f WHERE {where}", args).fetchall()
+            conn.executemany("INSERT OR IGNORE INTO checked (rel, check_id, at) VALUES (?, ?, ?)",
+                             [(r["rel"], r["check_id"], int(time.time())) for r in rows])
+        else:
+            rows = conn.execute(f"SELECT rel FROM checked WHERE {where}", args).fetchall()
+            conn.execute(f"DELETE FROM checked WHERE {where}", args)
+    return len({r["rel"] for r in rows})
+
+
 def detect_findings(rel: str, checks: list[str]) -> list[sqlite3.Row]:
-    """Findings for the given checks inside the folder rel (anywhere below it)."""
+    """Findings for the given checks inside the folder rel (anywhere below it), and whether each is marked
+    as checked."""
     if not checks:
         return []
     if rel:
@@ -588,7 +709,7 @@ def detect_findings(rel: str, checks: list[str]) -> list[sqlite3.Row]:
         where, args = "1", ()
     marks = ",".join("?" * len(checks))
     with connect() as conn:
-        return conn.execute(f"SELECT rel, check_id, detail FROM findings WHERE {where} AND check_id IN ({marks})",
+        return conn.execute(f"SELECT rel, check_id, detail, {CHECKED} AS checked FROM findings f WHERE {where} AND check_id IN ({marks})",
                             (*args, *checks)).fetchall()
 
 
@@ -596,7 +717,8 @@ def detect_count(checks: list[str]) -> int:
     if not checks:
         return 0
     with connect() as conn:
-        return conn.execute(f"SELECT COUNT(DISTINCT rel) FROM findings WHERE check_id IN ({','.join('?' * len(checks))})",
+        return conn.execute(f"SELECT COUNT(DISTINCT rel) FROM findings f WHERE NOT {CHECKED} "
+                            f"AND check_id IN ({','.join('?' * len(checks))})",
                             checks).fetchone()[0]
 
 
@@ -624,4 +746,5 @@ def set_custom_check(check_id: int, enabled: bool) -> bool:
 def delete_custom_check(check_id: int) -> bool:
     with connect() as conn:
         conn.execute("DELETE FROM findings WHERE check_id = ?", (f"custom-{check_id}",))
+        conn.execute("DELETE FROM checked WHERE check_id = ?", (f"custom-{check_id}",))  # a new check may get its id
         return conn.execute("DELETE FROM custom_checks WHERE id = ?", (check_id,)).rowcount > 0

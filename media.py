@@ -53,6 +53,14 @@ def probe(path: Path, timeout: int = 120) -> dict:
     return json.loads(out.stdout)
 
 
+def has_subtitles(info: dict) -> bool:
+    """Whether a probed video holds subtitles, in any language: a track, or closed captions in the picture.
+    Forced tracks don't count: they only translate the odd line."""
+    return any((s.get("codec_type") == "subtitle" and not s.get("disposition", {}).get("forced"))
+               or (s.get("codec_type") == "video" and s.get("closed_captions"))
+               for s in info.get("streams", []))
+
+
 def main_video(info: dict) -> dict | None:
     for s in info.get("streams", []):
         if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic"):

@@ -220,6 +220,7 @@ then appears greyed out.
 | Subtitles without a video: a subtitle whose name matches no video in its folder | `POTATO_DETECT_SUBTITLES` (`1` or `0`) | off |
 | Partial downloads: files whose name ends in `.part` | `POTATO_DETECT_PARTIAL` (`1` or `0`) | off |
 | Episodes in the wrong season: videos and subtitles named for another season than their folder's, like `S03E05` in `Season 2` | `POTATO_DETECT_SEASON` (`1` or `0`) | off |
+| Videos without subtitles: none inside, and no subtitle file named like them (each video is opened once) | `POTATO_DETECT_NOSUBS` (`1` or `0`) | off |
 | Shrink videos: off pauses the video being shrunk and the others wait, the same as the switch in the potato queue | `POTATO_SHRINK_ON` (`1` or `0`) | on |
 | Default preset | `POTATO_SHRINK_PRESET` (a preset's name) | x265 · Balanced |
 | Minimum saving: keep the original unless the new file is at least this much smaller (you can change it for one job) | `POTATO_SHRINK_MIN_SAVING` | `5` % |
@@ -280,12 +281,24 @@ Other variables:
 - **The magnifier button** next to it turns on **detect mode**: a slow look through the folders, at the
   lowest priority, for things that need fixing. Pick what to look for in Options, under Detect (all
   off at first): subtitles that no video in their folder is named like (so Plex won't pair them),
-  partial downloads (names ending in `.part`), and episodes in the wrong season (`S03E05` in a
-  folder called `Season 2`; names without such a number are left alone). Items with a problem turn yellow, and their sheet
+  partial downloads (names ending in `.part`), episodes in the wrong season (`S03E05` in a
+  folder called `Season 2`; names without such a number are left alone), and videos without subtitles
+  (more on that one below). Items with a problem turn yellow, and their sheet
   says what's wrong; a folder with a problem somewhere inside turns lighter yellow, so you can
   follow it down. The folder on screen is looked at first. Items in the trash count as already
   gone. Detect mode only reads, never changes anything, but it does read every folder, which can
   wake sleeping disks.
+
+  **Mark as checked** in an item's sheet is for something that's fine as it is: it's no longer yellow for
+  that problem, though a different one still shows. In a yellow folder's sheet it does the same for
+  everything inside. The same sheet can undo it. It follows the item when potato renames, moves, shrinks or
+  restores it, and is forgotten once the item is deleted.
+
+  **Videos without subtitles** is the one check that needs more than names. A video with a subtitle file
+  named like it is fine; potato opens the others, one at a time, to look for subtitles inside. Any
+  language counts. Forced subtitles don't, and ones that are part of the picture can't be seen. The first
+  look takes a few hours on a big library and keeps the disks awake; the other checks don't wait for it.
+  After that only new and changed videos are opened, and it carries on where it stopped after a restart.
 
   You can add your own checks there too, with name patterns (`*` for anything, `?` for one
   character, commas between several): files named like `*.nfo`, folders named like `Sample`,

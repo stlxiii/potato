@@ -10,6 +10,10 @@ whose change time is the same as last time isn't listed again (its subfolders ar
 later passes cost little. Unraid's shares don't always update a folder's time when a file lands on
 another disk, so the first pass after a start, and one a day after that, lists every folder anyway.
 
+Names are enough for every check but one: videos without subtitles. Those with no subtitle file next
+to them are opened one at a time, whenever there's nothing else to look at, and what was seen is kept
+until the video changes.
+
 Items in potato's trash count as already gone: they're never flagged, and a video in the trash
 doesn't go with a subtitle. Trashing or restoring something has its folder looked at again.
 """
@@ -20,11 +24,11 @@ import re
 import stat
 import subprocess
 import time
-from collections import deque
-from dataclasses import dataclass
+from collections import Counter, deque
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 import db
 import media
@@ -37,6 +41,10 @@ FOCUS_FOLDERS = 2000       # folders looked at for an opened page; the backgroun
 PASS_EVERY = 15 * 60       # seconds between background passes
 RELIST_EVERY = 24 * 3600   # a background pass that lists every folder, changed or not
 FOCUS_FRESH = 120          # an opened page older than this is left to the background pass
+OPEN_PAUSE = 0.5           # pause after opening a video to look for subtitles inside
+OPEN_TIMEOUT = 60          # seconds to open one, with a sleeping disk in mind
+FOCUS_VIDEOS = 50          # videos opened for an opened page before the background pass carries on
+RETRY_UNREADABLE = 24 * 3600   # how long before a video that couldn't be read is tried again
 LOOK_EVERY = 0.5           # how often a pass checks for a newly opened page or changed options
 
 PARTIAL = re.compile(r"\.part$", re.I)
@@ -85,6 +93,23 @@ def wrong_season(files: list[str], dirs: list[str], name: str = "",
     return found
 
 
+def without_subtitle_file(files: list[str], dirs: list[str], name: str = "",
+                          exts=media.SUBTITLE_EXTS) -> dict[str, str]:
+    """Videos no subtitle file in the folder is named like. A subtitle goes with the video that has the
+    longest name it matches, and one named .forced doesn't count."""
+    videos = {f: os.path.splitext(f)[0].lower() for f in files
+              if os.path.splitext(f)[1].lower() in media.VIDEO_EXTS and not f.startswith(".")}
+    stems, covered = set(videos.values()), set()
+    for f in files:
+        stem, ext = os.path.splitext(f.lower())
+        if ext not in exts:
+            continue
+        own = max((v for v in stems if stem == v or stem.startswith(v + ".")), key=len, default=None)
+        if own is not None and "forced" not in stem[len(own):].split("."):
+            covered.add(own)
+    return {f: "" for f, stem in videos.items() if stem not in covered}
+
+
 @dataclass(frozen=True)
 class Check:
     option: str                                                    # its switch in Options ("" for your own)
@@ -92,6 +117,10 @@ class Check:
     message: str                                                   # shown in the item's sheet
     key: str = ""                                                  # what it looks for, for your own checks
     name: str = ""                                                 # your name for it
+    unreadable: str = ""   # for the check that opens what find() gives: shown when that didn't work
+
+    def says(self, detail: str) -> str:
+        return self.unreadable if detail == "error" and self.unreadable else self.message
 
 
 CHECKS = {
@@ -103,6 +132,11 @@ CHECKS = {
     "season": Check("detect_season", wrong_season,
                     "Another season’s episode: the season in its name (like the 03 in S03E05) isn’t this "
                     "folder’s."),
+    db.NO_SUBTITLES: Check("detect_nosubs", without_subtitle_file,
+                           "No subtitles: none inside the video, and no subtitle file named like it. "
+                           "Forced ones don’t count.",
+                           unreadable="Couldn’t check for subtitles: potato can’t read this video. It may be "
+                                      "damaged or incomplete."),
 }
 
 
@@ -156,8 +190,7 @@ def with_your_subtitles(check: Check) -> Check:
     exts = settings.subtitle_exts()
     if exts == frozenset(media.SUBTITLE_EXTS):
         return check
-    return Check(check.option, lambda files, dirs, name: check.find(files, dirs, name, exts),
-                 check.message, " ".join(sorted(exts)))
+    return replace(check, find=lambda files, dirs, name: check.find(files, dirs, name, exts), key=" ".join(sorted(exts)))
 
 
 def active() -> dict[str, Check]:
@@ -165,7 +198,7 @@ def active() -> dict[str, Check]:
     if not settings.get("detect"):
         return {}
     found = {cid: check for cid, check in sorted(CHECKS.items()) if settings.get(check.option)}
-    for cid in ("subtitles", "season"):
+    for cid in ("subtitles", "season", db.NO_SUBTITLES):
         if cid in found:
             found[cid] = with_your_subtitles(found[cid])
     for row in db.custom_checks():
@@ -256,16 +289,63 @@ def visit(rel: str, checks: dict[str, Check], relist: bool, trashed: dict[str, s
         return [], True
     files, dirs = ([name for name in names if name not in away] for names in listing)
     own_name = path.name if rel else ""
+    videos = None
+    if db.NO_SUBTITLES in checks:  # these are opened later, one by one: see look_inside
+        videos = video_stats(path, rel, checks[db.NO_SUBTITLES].find(files, dirs, own_name))
     found = [(child(rel, name) if name else rel, cid, detail)
-             for cid, check in checks.items() for name, detail in check.find(files, dirs, own_name).items()
+             for cid, check in checks.items() if cid != db.NO_SUBTITLES for name, detail in check.find(files, dirs, own_name).items()
              if name or rel]  # Home itself is never flagged
     gone = set(json.loads(known["dirs"])) - set(dirs) if known else set()
-    db.detect_save(rel, st.st_mtime_ns, sig, dirs, found, [child(rel, g) for g in gone])
+    db.detect_save(rel, st.st_mtime_ns, sig, dirs, found, [child(rel, g) for g in gone], videos)
     return [child(rel, d) for d in dirs], True
+
+
+def video_stats(path: Path, rel: str, names: Iterable[str]) -> dict[str, tuple[int, int]]:
+    """The size and change time of videos in a folder. Links are left out."""
+    found = {}
+    for name in names:
+        try:
+            st = os.stat(path / name, follow_symlinks=False)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            found[child(rel, name)] = (st.st_size, st.st_mtime_ns)
+    return found
+
+
+def look_inside(only: str | None = None) -> str | None:
+    """Open the next video that has no subtitle file, the folder last opened in potato first (or just in
+    the folder only), and save whether there are subtitles inside. Returns what it saw (yes, no, error, or
+    gone), or None when there's nothing left to open."""
+    focus = db.detect_focus()
+    folder = only if only is not None else focus["rel"] if focus else ""
+    row = db.next_video(folder, time.time() - RETRY_UNREADABLE, only is not None)
+    if row is None:
+        return None
+    path, state = ROOT / row["rel"], None
+    now = video_stats(path.parent, row["folder"], [path.name]).get(row["rel"])
+    if now == (row["size"], row["mtime_ns"]) and not in_trash(row["rel"], trash()):
+        try:
+            state = "yes" if media.has_subtitles(media.probe(path, OPEN_TIMEOUT)) else "no"
+        except (OSError, ValueError, subprocess.SubprocessError):
+            state = "error"
+    db.video_opened(row, state)
+    return state or "gone"
 
 
 class Interrupted(Exception):
     pass
+
+
+def look_inside_opened(rel: str, interrupted: Callable[[], bool]) -> None:
+    """Open the videos in a folder that was just opened in potato, up to FOCUS_VIDEOS: the rest wait for
+    the background pass, so the other checks don't wait for them."""
+    for _ in range(FOCUS_VIDEOS):
+        if interrupted():
+            raise Interrupted
+        if not look_inside(rel):
+            break
+        time.sleep(OPEN_PAUSE)
 
 
 def walk(queue: deque, checks: dict[str, Check], relist: bool, interrupted: Callable[[], bool],
@@ -312,6 +392,7 @@ def main() -> None:
     bg_relist, bg_started, bg_count = False, 0.0, {"looked": 0}
     last_pass = last_relist = None
     last_sig = ""
+    opened: Counter = Counter()   # videos opened since the last time there were none left
     while True:
         try:
             checks = active()
@@ -320,12 +401,14 @@ def main() -> None:
                 if last_sig:
                     log("stopped: detect mode or every check was turned off")
                 last_sig, background = "", None
+                opened.clear()
                 time.sleep(2)
                 continue
             if sig != last_sig:  # turned on, or the checks changed: start a pass over
                 log("looking for: " + ", ".join(
                     f"“{c.name}”" if c.name else settings.BY_KEY[c.option].label.lower() for c in checks.values()))
                 last_sig, last_pass, background = sig, None, None
+                opened.clear()
 
             def interrupted() -> bool:
                 focus = db.detect_focus()
@@ -337,6 +420,8 @@ def main() -> None:
                 if time.time() - focus["at"] < FOCUS_FRESH:
                     walk(deque([focus["rel"]]), checks, False, interrupted,
                          fast=FAST_FOLDERS, limit=FOCUS_FOLDERS, start=focus["rel"])
+                    if db.NO_SUBTITLES in checks and focus["rel"]:
+                        look_inside_opened(focus["rel"], interrupted)
                 continue
             now = time.monotonic()
             if background is None and (last_pass is None or now - last_pass > PASS_EVERY):
@@ -351,6 +436,22 @@ def main() -> None:
                 log(f"looked through {bg_count['looked']} folders in {last_pass - bg_started:.0f} s: "
                     f"{db.detect_count(list(checks))} items to fix")
                 continue
+            if db.NO_SUBTITLES in checks:
+                if not opened:
+                    left = db.videos_to_open(time.time() - RETRY_UNREADABLE)
+                    if left > 20:
+                        log(f"opening {left} videos to look for subtitles inside")
+                saw = look_inside()
+                if saw:
+                    opened[saw] += 1
+                    if opened.total() % 1000 == 0:
+                        log(f"opened {opened.total()} videos, {db.videos_to_open(time.time() - RETRY_UNREADABLE)} to go")
+                    time.sleep(OPEN_PAUSE)
+                    continue
+                if opened:
+                    log(f"looked for subtitles inside {opened.total()} videos: {opened['no']} without"
+                        + (f", {opened['error']} couldn't be read" if opened["error"] else ""))
+                    opened.clear()
             time.sleep(1)
         except Interrupted:
             continue

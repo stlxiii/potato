@@ -15,6 +15,7 @@ import unicodedata
 from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
 from flask import Flask, Request, flash, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
@@ -603,12 +604,15 @@ def index():
             })
         items.sort(key=lambda i: (not i["is_dir"], i["name"].lower()))
         detect_on = settings.get("detect")
-        checks, flags, inside = detect_flags(rel_path) if detect_on else ([], {}, set())
+        checks = detect.active()
+        found = detect_flags(rel_path, checks)
         if detect_on:
             db.set_detect_focus(rel_path)  # detect.py looks here first
         for item in items:
-            item["flags"] = flags.get(item["rel"], [])
-            item["flag_inside"] = item["rel"] in inside
+            item["flags"] = found.flags.get(item["rel"], [])
+            item["flag_inside"] = item["rel"] in found.inside
+            item["checked"] = found.checked.get(item["rel"], [])
+            item["checked_inside"] = item["rel"] in found.checked_inside
         shrinks = db.shrinks_view(1)
         return render_template("index.html", root=str(ROOT), rel_path=rel_path, breadcrumbs=breadcrumbs,
                                skip_home=skip_home is not None,
@@ -1183,13 +1187,18 @@ def video_info():
         return jsonify(ok=False, error="Couldn't read this video's details."), 400
 
 
-def detect_flags(rel_path: str) -> tuple[dict, dict[str, list[str]], set[str]]:
-    """Detect mode's findings for a folder: the checks that are on, the problems with items in the
-    folder ({item: [messages]}), and the subfolders with a problem somewhere inside. Items in the
-    trash don't count, also before detect.py has looked at their folder again."""
-    checks = detect.active()
+class Flags(NamedTuple):
+    flags: dict[str, list[str]]      # the problems with items in the folder: {item: [messages]}
+    inside: set[str]                 # its subfolders with a problem somewhere inside
+    checked: dict[str, list[str]]    # the same two, for problems marked as checked
+    checked_inside: set[str]
+
+
+def detect_flags(rel_path: str, checks: dict[str, detect.Check]) -> Flags:
+    """Detect mode's findings for a folder, for the checks that are on. Items in the trash don't count,
+    also before detect.py has looked at their folder again."""
     marks = db.active_marks()
-    flags, inside = {}, set()
+    found = Flags({}, set(), {}, set())
     order = {cid: i for i, cid in enumerate(checks)}
     for row in sorted(db.detect_findings(rel_path, list(checks)), key=lambda r: order[r["check_id"]]):
         if mark_for(row["rel"], marks):
@@ -1198,10 +1207,11 @@ def detect_flags(rel_path: str) -> tuple[dict, dict[str, list[str]], set[str]]:
         top, deeper, _ = rest.partition("/")
         item = f"{rel_path}/{top}" if rel_path else top
         if deeper:
-            inside.add(item)
+            (found.checked_inside if row["checked"] else found.inside).add(item)
         else:
-            flags.setdefault(item, []).append(checks[row["check_id"]].message)
-    return checks, flags, inside
+            (found.checked if row["checked"] else found.flags).setdefault(item, []).append(
+                checks[row["check_id"]].says(row["detail"]))
+    return found
 
 
 @app.route("/detect")
@@ -1214,9 +1224,27 @@ def detect_state():
     except (ValueError, OSError):
         return jsonify(ok=False, error="That folder doesn't exist."), 400
     if not settings.get("detect"):
-        return jsonify(ok=True, on=False, flags={}, inside=[])
-    _, flags, inside = detect_flags(folder_arg(directory))
-    return jsonify(ok=True, on=True, flags=flags, inside=sorted(inside))
+        return jsonify(ok=True, on=False)
+    found = detect_flags(folder_arg(directory), detect.active())
+    return jsonify(ok=True, on=True, flags=found.flags, inside=sorted(found.inside),
+                   checked=found.checked, checked_inside=sorted(found.checked_inside))
+
+
+@app.route("/detect/checked", methods=["POST"])
+def mark_checked():
+    """Mark what detect mode found about an item, or about everything inside a folder, as checked, so it's
+    no longer yellow (on=1), or take that back (on=0). Nothing on disk changes, so read-only mode allows it."""
+    on, inside = request.form.get("on") == "1", request.form.get("inside") == "1"
+    try:
+        parent, path = item_at(request.form.get("path", ""))
+    except (ValueError, OSError):
+        return jsonify(ok=False, error="It's no longer there. Reload the page."), 404
+    rel = relative(parent / path.name)
+    count = db.set_checked(rel, list(detect.active()), inside, on)
+    if count:
+        what = f"{count} item{'' if count == 1 else 's'} inside {rel}" if inside else rel
+        note(f"detect: {'marked as checked' if on else 'no longer marked as checked'}: {what}")
+    return jsonify(ok=True, count=count)
 
 
 @app.route("/sizes")
