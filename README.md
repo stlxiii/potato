@@ -319,8 +319,14 @@ Other variables:
   them there is instant and media servers no longer see them. It goes away when it's empty. If an item can't be
   moved there, it waits where it is, hidden in potato only (a shrunk video's original as `name.old`).
 - Restoring never overwrites: if the name was taken meanwhile, the restored item gets a number.
-- potato only deletes what's on its trash list. Anything else it finds in its trash folder after a restart
-  goes back where it came from.
+- potato only deletes what's on its trash list. Anything else it put in its trash folder itself goes back
+  where it came from after a restart.
+- **Files you or another program put in `.potato-trash`** join the trash list once they haven't changed for a
+  minute, so a copy can finish. From then on they're like anything else there: you can restore them, and they're
+  deleted for good after the usual delay. potato can't know where a loose file was, so restoring puts it at the
+  top of its volume. A program can say where by making what potato makes: a folder for the item, and
+  next to it a file with the same name plus `.json`, holding `{"from": "Folder/Video.mkv", "by": "its name"}`.
+  Hidden files and another potato's items are left alone.
 - A shrunk video replaces the original only if it has a video track, the same length, and is
   smaller by the minimum saving, and only if the original hasn't changed in the meantime.
 - If potato restarts in the middle of a job, it cleans up the work folder and starts that video

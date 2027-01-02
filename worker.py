@@ -94,17 +94,20 @@ def still_same(path: Path, row) -> str | None:
 # the time ("slot"), with a small .json next to that saying where the item came from. An item that
 # can't be moved there (its volume's top is read-only, say) waits where it is, marked in the database.
 # Nothing in the trash folder is deleted unless it's in the database: after a restart, anything else
-# this potato put there goes back where it was.
+# this potato put there goes back where it was. What you or another program put there joins the list,
+# see take_in().
 
 def info_of(slot: Path) -> Path:
     return slot.parent / (slot.name + ".json")
 
 
-def new_slot(path: Path) -> Path:
+def new_slot(path: Path, loose: bool = False) -> Path:
     """A new, empty folder in the trash of the volume path is on, for path alone. Raises OSError if
-    it can't be made. Call with FILES_LOCK held."""
+    it can't be made. Call with FILES_LOCK held. With loose, path is in the trash folder already, without
+    a slot: it gets one like another program's, so a restart halfway doesn't count it as this potato's."""
     top = volumes.top(path.parent, ROOT)
-    data = json.dumps({"from": path.relative_to(top).as_posix(), "potato": db.potato_id()}, ensure_ascii=False).encode()
+    info = {"from": path.name} if loose else {"from": path.relative_to(top).as_posix(), "potato": db.potato_id()}
+    data = json.dumps(info, ensure_ascii=False).encode()
     folder = top / volumes.TRASH
     folder.mkdir(exist_ok=True)
     if folder.is_symlink():
@@ -222,25 +225,149 @@ def run_restore(job) -> None:
         log(f"could not restore {rel}: {reason}")
 
 
+def trash_folders() -> list[tuple[Path, Path]]:
+    """Every volume with a trash folder, and that folder."""
+    tops = {ROOT} | {Path(m) for m in volumes.mounts() if ROOT in Path(m).parents}
+    return [(top, top / volumes.TRASH) for top in sorted(tops) if is_real_dir(top / volumes.TRASH)]
+
+
+def origin_in(data: dict) -> str:
+    """Where a slot's item was, from the top of its volume, going by its .json."""
+    inner = os.path.normpath(data["from"])
+    if inner.startswith(("/", "..")) or inner == "." or volumes.is_trash(inner):
+        raise ValueError("it doesn't say where the item was")
+    return inner
+
+
+def read_info(info: Path) -> dict | None:
+    """What a .json in the trash folder says about the slot with its name, or None when it's just a file
+    someone put there. One that can't be read counts as another potato's, so its slot is left alone."""
+    unknown = {"potato": None}
+    try:
+        if not info.is_file() or info.stat().st_size > 64 * 1024:
+            return None
+        data = json.loads(info.read_bytes())
+    except OSError:
+        return unknown
+    except ValueError:
+        return unknown if is_real_dir(info.parent / info.name.removesuffix(".json")) else None
+    return data if isinstance(data, dict) and ("from" in data or "potato" in data) else None
+
+
+# What something else put in a trash folder: a program that makes slots like potato's (with "from" in the
+# .json, and no "potato"), or someone who just dropped files there. It joins the trash list once it has
+# stopped changing, and the delete delay starts then. Another potato's slots are left alone, and so are
+# empty ones, whose item may be about to arrive, and hidden files, which may be half of a copy.
+LOOK_IN_TRASH_EVERY = 30
+SETTLE = 60                                       # seconds without a change before an item is taken in
+WATCHED: dict[str, tuple[tuple, float]] = {}      # items not taken in yet: what they look like, and since when
+
+
+def put_in_trash(folder: Path) -> list[tuple[Path, str, str]]:
+    """What others put in a trash folder: each item, where it goes when restored (from the top of the
+    volume), and the program that put it there, if it said so."""
+    entries = sorted(folder.iterdir())
+    infos = {p.name.removesuffix(".json"): data for p in entries
+             if p.name.endswith(".json") and (data := read_info(p)) is not None}
+    found = []
+    for p in entries:
+        if p.name.startswith(".") or (p.name.endswith(".json") and p.name.removesuffix(".json") in infos):
+            continue
+        data = infos.get(p.name)
+        if data is None:
+            found.append((p, p.name, ""))  # without a slot: nobody knows where it was
+        elif "potato" not in data and is_real_dir(p):
+            try:
+                was = origin_in(data)
+            except (ValueError, TypeError):
+                was = ""
+            by = data["by"][:40] if isinstance(data.get("by"), str) else ""
+            found += [(item, os.path.join(os.path.dirname(was), item.name), by) for item in sorted(p.iterdir())
+                      if not item.name.startswith(".") or item.name == os.path.basename(was)]
+    return found
+
+
+def looks(path: Path) -> tuple:
+    """Changes when a file, or anything in a folder, does. Blocks too: some programs set the size first."""
+    def one(p) -> tuple:
+        st = os.lstat(p)
+        return st.st_size, st.st_blocks, st.st_mtime_ns, st.st_ctime_ns
+
+    def fail(exc: OSError) -> None:
+        raise exc
+    found = [one(path)]
+    if is_real_dir(path):
+        for folder, dirs, files in os.walk(path, onerror=fail):
+            found += [one(os.path.join(folder, name)) for name in sorted(dirs + files)]
+    return len(found), hash(tuple(found))
+
+
+def take_in() -> None:
+    """Put what others left in the trash folders on the trash list, once it has settled."""
+    if settings.get("read_only"):
+        return
+    marks, there = db.active_marks(), set()
+    for top, folder in trash_folders():
+        try:
+            items = put_in_trash(folder)
+        except OSError:
+            continue  # it went away, or can't be read
+        for item, inner, by in items:
+            rel = rel_of(item)
+            if rel in marks:
+                continue
+            there.add(rel)
+            try:
+                now, was = looks(item), WATCHED.get(rel)
+                if was is None or was[0] != now:
+                    WATCHED[rel] = (now, time.monotonic())
+                elif time.monotonic() - was[1] >= SETTLE:
+                    take_in_item(item, rel_of(top / inner), by, now)
+            except FileNotFoundError:
+                WATCHED.pop(rel, None)
+            except (OSError, ValueError) as exc:
+                if rel in WATCHED:
+                    WATCHED[rel] = (WATCHED[rel][0], float("inf"))  # not again until it changes
+                    log(f"can't take {rel} into the trash list, so it was left alone: {getattr(exc, 'strerror', None) or exc}")
+    for rel in set(WATCHED) - there:
+        del WATCHED[rel]
+
+
+def take_in_item(item: Path, origin: str, by: str, seen: tuple) -> None:
+    with FILES_LOCK:
+        if looks(item) != seen:
+            return
+        if not os.access(item.parent, os.W_OK):
+            raise PermissionError(errno.EACCES, "its folder is read-only")
+        if item.parent.name == volumes.TRASH:
+            slot = new_slot(item, loose=True)
+            try:
+                os.rename(item, slot / item.name)
+            except OSError:
+                drop_slot(slot)
+                raise
+            item = slot / item.name
+        st = item.stat() if item.exists() else item.lstat()
+        seconds = settings.delete_delay()
+        db.mark(rel_of(item), is_real_dir(item), st.st_size, int(st.st_mtime), seconds, origin=origin)
+    log(f"found in the trash folder{f', put there by {by}' if by else ''}: {origin}. It will be deleted in {hours(seconds)}")
+
+
 def recover_trash() -> None:
     """After a restart: record items that had just been moved to the trash folder, tidy up empty slots, and
     put back anything else this potato left there (say, because the folder was mapped to another path)."""
     mine, others = db.potato_id(), 0
-    tops = {ROOT} | {Path(m) for m in volumes.mounts() if ROOT in Path(m).parents}
-    for top in sorted(tops):
-        folder = top / volumes.TRASH
-        if not is_real_dir(folder):
-            continue
+    for top, folder in trash_folders():
         for info in sorted(folder.glob("*.json")):
             slot = folder / info.name.removesuffix(".json")
             try:
-                data = json.loads(info.read_bytes())
+                data = read_info(info)
+                if data is None or "potato" not in data:
+                    continue  # someone else put it there: take_in() sees to it
                 if data["potato"] != mine:
                     others += 1
                     continue
-                inner = os.path.normpath(data["from"])
-                if inner.startswith(("/", "..")) or inner == "." or volumes.is_trash(inner):
-                    raise ValueError("it doesn't say where the item was")
+                inner = origin_in(data)
                 items = list(slot.iterdir()) if is_real_dir(slot) else []
                 if not items:
                     drop_slot(slot)
@@ -1250,9 +1377,13 @@ def main() -> None:
     threading.Thread(target=transfer_loop, daemon=True).start()
     threading.Thread(target=rename_loop, daemon=True).start()
     threading.Thread(target=shrink_loop, daemon=True).start()
+    next_look = 0.0
     while True:
         try:
             run_once()
+            if time.monotonic() >= next_look:
+                next_look = time.monotonic() + LOOK_IN_TRASH_EVERY
+                take_in()
         except Exception as exc:  # keep running; the next poll tries again
             log(f"error: {exc!r}")
         time.sleep(POLL_SECONDS)
