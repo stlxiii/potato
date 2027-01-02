@@ -262,6 +262,11 @@ Other variables:
   rest is shown as it is. Tapping any other file does nothing, and potato never offers a download. Links
   in a Markdown file to other text files open those; pictures show their description instead, and
   HTML in a file is shown as text, never run.
+- **Subtitle files can be edited** there. Tap a line to change just that one, then save or cancel next to it: the
+  page stays where it was. The magnifier opens search and replace, for one match or all of them, and
+  Undo takes back what you changed since you opened the file. Only the lines you change are written; the
+  file's encoding and line endings stay as they are. If something else changed the file meanwhile, nothing is
+  saved and potato says so.
 - **Delete** puts an item in the trash (the trash button at the top right): it leaves its folder at once
   and is really deleted after the delay set in Options. Until then you can restore it to where it
   was. **Delete now** skips the wait.
@@ -363,7 +368,7 @@ published name.
   `check_delete_isolation.py` runs during the build and fails it if code that deletes, moves or
   overwrites files appears anywhere but `worker.py` (subfolders included; `tests/` and virtual
   environments are skipped).
-- `volumes.py` knows which folders are mounted, `merging.py` what a copy or move would replace, `media.py` builds the ffmpeg commands, `presets.py` holds the presets, `hardware.py` finds
+- `volumes.py` knows which folders are mounted, `texts.py` reads text files and changes their lines, `merging.py` what a copy or move would replace, `media.py` builds the ffmpeg commands, `presets.py` holds the presets, `hardware.py` finds
   graphics chips, `settings.py` holds the options, and `db.py` holds the SQLite database.
 - `requirements.txt` pins the exact Python packages: raise the versions there to update them.
 - `dev/run-dev.sh` runs a test copy, `potato-dev`, on port 8384 with no password

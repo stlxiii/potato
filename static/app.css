@@ -399,6 +399,29 @@ body.selecting .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .doc.plain pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .doc.plain pre { background: none; padding: 0; border-radius: 0; overflow-x: visible; }
 
+/* A subtitle file: lines that can be edited one by one, and search and replace */
+.lines { font: .875rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow-anchor: none; }
+.ln { margin: 0 -8px; padding: 3px 8px; min-height: calc(1.55em + 6px); border-radius: 8px; }
+.lines.can-edit .ln { cursor: text; -webkit-tap-highlight-color: transparent; }
+@media (hover: hover) { .lines.can-edit .ln:not(.editing):hover { background: var(--surface-2); } }
+.ln mark { background: var(--flag-bg); color: var(--flag-text); border-radius: 3px; }
+.ln mark.now { background: var(--flag); color: #000; }
+.ln.editing { display: flex; align-items: flex-start; gap: 6px; padding: 4px 0; white-space: normal; }
+.ln.editing .btn { flex: none; width: 40px; min-height: 40px; }
+/* 16px: with anything smaller an iPhone zooms in on the box. */
+.ln textarea { flex: 1; min-width: 0; box-sizing: border-box; min-height: 40px; resize: none; overflow: hidden; margin: 0; padding: 7px 8px;
+  font: 1rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--accent); border-radius: 10px; outline: none; }
+.find { display: grid; gap: 8px; padding: 2px 0 10px; }
+.find[hidden] { display: none; }
+.find-row { display: flex; gap: 6px; }
+.find-row .btn { flex: none; }
+.find-row .btn:disabled { opacity: .45; }
+.find-row .btn:not(.icon) { padding: 0 14px; }
+.find-field { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+.find-field input { width: 100%; min-width: 0; height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1rem; }
+#find-text { padding-right: 76px; }
+#find-count { position: absolute; right: 12px; font-size: .8125rem; color: var(--muted); pointer-events: none; }
+
 /* Detect mode: items that need fixing in yellow, folders with a problem inside in lighter yellow */
 :root { --flag: #eab308; --flag-bg: #fef3c7; --flag-soft: #fffbeb; --flag-text: #713f12; }
 @media (prefers-color-scheme: dark) {

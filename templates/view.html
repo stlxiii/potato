@@ -17,6 +17,12 @@
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-potato" viewBox="0 0 24 24"><g transform="rotate(-24 12 12)"><ellipse cx="12" cy="12" rx="9.6" ry="6.6"/><path d="M7.4 12.6h.01M11.6 9.4h.01M16.2 11.4h.01M12.4 14.8h.01"/></g></symbol>
   </svg>
 
@@ -26,17 +32,272 @@
         <a class="btn icon" href="{{ url_for('index', path=folder) }}" title="Back to {{ folder_name }}" aria-label="Back to {{ folder_name }}"><svg class="i"><use href="#i-back"/></svg></a>
         <h1>{{ name }}</h1>
         {% if dev %}<span class="chip dev" title="Test copy: no password">Dev</span>{% endif %}
+        {% if lines is not none %}
+        <button class="btn icon" type="button" id="undo" title="Undo" aria-label="Undo" hidden><svg class="i"><use href="#i-undo"/></svg></button>
+        <button class="btn icon toggle" type="button" id="find-btn" title="Search{% if not locked %} and replace{% endif %}" aria-label="Search{% if not locked %} and replace{% endif %}" aria-pressed="false"><svg class="i"><use href="#i-search"/></svg></button>
+        {% endif %}
       </div>
+      {% if lines is not none %}
+      <div class="find" id="find" hidden>
+        <form class="find-row" id="find-form">
+          <span class="find-field"><input id="find-text" type="text" placeholder="Search" aria-label="Search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search"><span id="find-count" aria-live="polite"></span></span>
+          <button class="btn icon toggle" type="button" id="find-case" title="Match capitals" aria-label="Match capitals" aria-pressed="false">Aa</button>
+          <button class="btn icon" type="button" id="find-prev" title="Previous" aria-label="Previous"><svg class="i"><use href="#i-up"/></svg></button>
+          <button class="btn icon" type="submit" id="find-next" title="Next" aria-label="Next"><svg class="i"><use href="#i-down"/></svg></button>
+        </form>
+        {% if not locked %}
+        <form class="find-row" id="replace-form">
+          <span class="find-field"><input id="replace-text" type="text" placeholder="Replace with" aria-label="Replace with" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"></span>
+          <button class="btn" type="submit" id="replace-one">Replace</button>
+          <button class="btn" type="button" id="replace-all">All</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
     </div>
   </header>
 
   <main class="wrap">
-    <p class="summary">{{ folder or 'Home' }} · {{ size_h }} · <time datetime="{{ mtime_iso }}">{{ mtime_text }}</time></p>
+    <p class="summary">{{ folder or 'Home' }} · {{ size_h }} · <time datetime="{{ mtime_iso }}">{{ mtime_text }}</time>{% if lines is not none and not locked %} · Tap a line to edit it{% endif %}</p>
+    {% if locked %}<p class="cut-note">{{ locked }}</p>{% endif %}
     {% if cut %}<p class="cut-note">This file is long: only its first {{ cut_h }} are shown.</p>{% endif %}
     <article class="doc{% if not markdown %} plain{% endif %}">
-      {% if markdown %}{{ body }}{% else %}<pre>{{ text }}</pre>{% endif %}
+      {% if lines is not none %}<div class="lines{% if not locked %} can-edit{% endif %}" id="lines">{% for line in lines %}<div class="ln">{{ line }}</div>{% endfor %}</div>
+      {% elif markdown %}{{ body }}{% else %}<pre>{{ text }}</pre>{% endif %}
     </article>
     {% include "_savings.html" %}
   </main>
+  {% if lines is not none %}
+  <div class="toasts" id="toasts" role="status"></div>
+  <script nonce="{{ nonce }}">
+  (() => {
+    const $ = (s) => document.querySelector(s);
+    const PATH = {{ rel | tojson }}, CAN_EDIT = {{ (not locked) | tojson }}, TAP_TO_TYPE = {{ tap_to_type | tojson }};
+    let version = {{ version | tojson }};
+    const box = $('#lines'), rows = [...box.children], text = rows.map((r) => r.textContent);
+    const toast = (msg, cls = '') => {
+      const t = Object.assign(document.createElement('div'), { className: 'toast ' + cls, textContent: msg });
+      $('#toasts').replaceChildren(t);
+      setTimeout(() => { t.classList.add('hide'); setTimeout(() => t.remove(), 400); }, cls ? 7000 : 3500);
+    };
+
+    const view = window.visualViewport;   // what a phone's keyboard leaves of the page
+    const lift = () => {   // messages go above the keyboard, not behind it
+      const under = view ? innerHeight - view.height - view.offsetTop : 0;
+      $('#toasts').style.bottom = under > 50 ? under + 12 + 'px' : '';
+    };
+    if (view) ['resize', 'scroll'].forEach((e) => view.addEventListener(e, lift));
+
+    // Saving: only the changed lines go to potato, with the version of the file they belong to. What was
+    // there before is kept for Undo, until this page is left.
+    let saving = false;
+    const undone = [];
+    const save = async (changes, back = false) => {
+      if (saving) return false;
+      saving = true;
+      let r = null;
+      try {
+        const res = await fetch({{ url_for('edit_lines') | tojson }}, { method: 'POST',
+          headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: PATH, version, changes }) });
+        if (res.status === 401) r = { error: 'You’re signed out. Sign in again in another tab, then try again.' };
+        else r = await res.json();
+      } catch {}
+      saving = false;
+      if (!r || !r.ok) { toast((r && r.error) || 'Couldn’t save that. Try again.', 'error'); return false; }
+      version = r.version;
+      if (!back) undone.push(changes.map(([n]) => [n, text[n]]));
+      $('#undo').hidden = !undone.length;
+      const before = matches.map((m) => m[0]);
+      changes.forEach(([n, t]) => { text[n] = t; });
+      look();
+      drawAll([...before, ...matches.map((m) => m[0]), ...changes.map(([n]) => n)]);
+      return true;
+    };
+    $('#undo').addEventListener('click', async () => {
+      if (blocked()) return;
+      const last = undone[undone.length - 1];
+      if (last && await save(last, true)) {
+        undone.pop();
+        $('#undo').hidden = !undone.length;
+        toast(last.length === 1 ? 'Line ' + (last[0][0] + 1) + ' is back as it was.' : last.length + ' lines are back as they were.');
+      }
+    });
+
+    // One line at a time turns into a text box with Save and Cancel next to it. Afterwards the page is
+    // where it was: a phone's keyboard scrolls it on the way in and again on the way out.
+    let editing = null, release = null;
+    const hold = (y) => {
+      if (release) release();
+      const put = () => { if (Math.abs(scrollY - y) > 1) scrollTo(0, y); };
+      const timer = setInterval(put, 50), end = setTimeout(() => release && release(), 900);
+      release = () => {
+        clearInterval(timer); clearTimeout(end); release = null;
+        if (view) view.removeEventListener('resize', put);
+        ['touchstart', 'wheel', 'keydown'].forEach((e) => removeEventListener(e, stop));
+      };
+      const stop = () => release && release();   // you take over
+      if (view) view.addEventListener('resize', put);
+      ['touchstart', 'wheel', 'keydown'].forEach((e) => addEventListener(e, stop, { passive: true }));
+      put();
+    };
+    const moved = () => { if (editing) editing.moved = true; };
+    addEventListener('touchmove', moved, { passive: true });
+    addEventListener('wheel', moved, { passive: true });
+    const close = (stay = false) => {   // stay: another line is being opened, so leave the page as it is
+      const { n, y, moved: scrolled, area } = editing, row = rows[n], top = row.getBoundingClientRect().top;
+      editing = null;
+      area.blur();
+      row.classList.remove('editing');
+      draw(n);
+      if (!stay) hold(scrolled ? Math.max(0, scrollY + row.getBoundingClientRect().top - top) : y);
+    };
+    const dirty = () => editing && editing.area.value !== text[editing.n];
+    const blocked = (stay = false) => {  // true while a line has changes of its own; an untouched one just closes
+      if (!editing) return false;
+      if (!dirty() && !saving) { close(stay); return false; }
+      toast('Save or cancel the line you’re editing first.');
+      return true;
+    };
+    const fit = (area) => { area.style.height = '0'; area.style.height = area.scrollHeight + 2 + 'px'; };
+    const button = (icon, label, cls) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: 'btn icon ' + cls, title: label });
+      b.setAttribute('aria-label', label);
+      b.innerHTML = '<svg class="i"><use href="#i-' + icon + '"/></svg>';
+      return b;
+    };
+    const edit = (n) => {
+      if (release) release();
+      const row = rows[n], y = scrollY, area = document.createElement('textarea');
+      Object.assign(area, { value: text[n], rows: 1, autocapitalize: 'off', spellcheck: false, enterKeyHint: 'done' });
+      area.setAttribute('aria-label', 'Line ' + (n + 1)); area.setAttribute('autocorrect', 'off');
+      const ok = button('check', 'Save', 'primary'), no = button('close', 'Cancel', '');
+      editing = { n, y, area, moved: false };
+      row.classList.add('editing');
+      row.replaceChildren(area, ok, no);
+      fit(area);
+      const store = async () => {
+        if (!dirty()) { close(); return; }
+        area.readOnly = ok.disabled = no.disabled = true;
+        const good = await save([[n, area.value]]);
+        area.readOnly = ok.disabled = no.disabled = false;
+        if (good) close();
+      };
+      area.addEventListener('input', () => {
+        if (/[\r\n]/.test(area.value)) area.value = area.value.replace(/[\r\n]+/g, ' ');  // pasted: it's one line
+        fit(area);
+      });
+      area.addEventListener('keydown', (e) => {
+        if (e.isComposing) return;
+        if (e.key === 'Enter') { e.preventDefault(); store(); }
+        if (e.key === 'Escape') { e.preventDefault(); if (!saving) close(); }
+      });
+      ok.addEventListener('click', store);
+      no.addEventListener('click', () => close());
+      area.focus({ preventScroll: true });
+      area.setSelectionRange(area.value.length, area.value.length);
+    };
+    if (CAN_EDIT) box.addEventListener('click', (e) => {
+      const row = e.target.closest('.ln');
+      if (!row || row.classList.contains('editing') || !getSelection().isCollapsed || saving) return;
+      const top = row.getBoundingClientRect().top;
+      if (blocked(true)) return;
+      scrollBy(0, row.getBoundingClientRect().top - top);  // the line closed above it may have been taller
+      edit(rows.indexOf(row));
+    });
+    addEventListener('beforeunload', (e) => { if (dirty()) e.preventDefault(); });
+
+    // Search and replace: every match is marked, and one of them is the current one.
+    const find = $('#find'), findText = $('#find-text'), replaceText = $('#replace-text');
+    let pattern = null, matches = [], at = -1;   // matches: [line, where it starts, how long it is]
+    let inLine = new Map();                      // the same by line
+    const draw = (n) => {
+      const mine = inLine.get(n) || [], parts = [];
+      let from = 0;
+      mine.forEach((m) => {
+        const mark = document.createElement('mark');
+        mark.textContent = text[n].slice(m[1], m[1] + m[2]);
+        mark.classList.toggle('now', matches[at] === m);
+        parts.push(text[n].slice(from, m[1]), mark);
+        from = m[1] + m[2];
+      });
+      rows[n].replaceChildren(...parts, text[n].slice(from));
+    };
+    const look = () => {
+      matches = []; inLine = new Map();
+      if (pattern) text.forEach((t, n) => { for (const m of t.matchAll(pattern)) {
+        const found = [n, m.index, m[0].length];
+        matches.push(found);
+        if (inLine.has(n)) inLine.get(n).push(found); else inLine.set(n, [found]);
+      } });
+      at = Math.min(at, matches.length - 1);
+      count();
+    };
+    const count = () => {
+      $('#find-count').textContent = !pattern ? '' : matches.length ? (at + 1) + '/' + matches.length : 'None';
+      ['#find-prev', '#find-next', '#replace-one', '#replace-all'].forEach((id) => { if ($(id)) $(id).disabled = !matches.length; });
+    };
+    const drawAll = (lines) => new Set(lines).forEach((n) => { if (!(editing && editing.n === n)) draw(n); });
+    const go = (to) => {   // make a match the current one, and scroll to it if it's out of sight
+      if (!matches.length) { at = -1; count(); return; }
+      const was = matches[at];
+      at = (to + matches.length) % matches.length;
+      count();
+      drawAll([...(was ? [was[0]] : []), matches[at][0]]);
+      const r = rows[matches[at][0]].getBoundingClientRect(), top = $('.top').getBoundingClientRect().bottom + 8;
+      const bottom = (view ? view.offsetTop + view.height : innerHeight) - 8;
+      if (release) release();
+      if (r.top < top || r.bottom > bottom) scrollBy(0, r.top - top - Math.max(0, (bottom - top - r.height) / 3));
+    };
+    const nextFrom = (n, start) => { const i = matches.findIndex((m) => m[0] > n || (m[0] === n && m[1] >= start)); return i < 0 ? 0 : i; };
+    const search = () => {
+      const before = matches.map((m) => m[0]), q = findText.value;
+      const top = $('.top').getBoundingClientRect().bottom;
+      const here = matches[at] ? matches[at][0] : Math.max(0, rows.findIndex((r) => r.getBoundingClientRect().bottom > top));
+      pattern = q && !find.hidden ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $('#find-case').getAttribute('aria-pressed') === 'true' ? 'gu' : 'giu') : null;
+      at = -1;
+      look();
+      drawAll([...before, ...matches.map((m) => m[0])]);
+      if (matches.length) go(nextFrom(here, 0));
+    };
+    let typing = null;
+    findText.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(search, 150); });
+    $('#find-btn').addEventListener('click', () => {
+      find.hidden = !find.hidden;
+      $('#find-btn').setAttribute('aria-pressed', String(!find.hidden));
+      search();
+      if (!find.hidden && !TAP_TO_TYPE) findText.focus();
+    });
+    $('#find-case').addEventListener('click', (e) => {
+      e.currentTarget.setAttribute('aria-pressed', String(e.currentTarget.getAttribute('aria-pressed') !== 'true'));
+      search();
+    });
+    $('#find-form').addEventListener('submit', (e) => { e.preventDefault(); go(at + 1); });
+    $('#find-prev').addEventListener('click', () => go(at - 1));
+    const swap = (t, found) => {   // t with these matches in it replaced
+      let out = '', from = 0;
+      found.forEach((m) => { out += t.slice(from, m[1]) + replaceText.value; from = m[1] + m[2]; });
+      return out + t.slice(from);
+    };
+    if (CAN_EDIT) {
+      $('#replace-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const m = matches[at];
+        if (!m || saving || blocked()) return;
+        if (await save([[m[0], swap(text[m[0]], [m])]])) go(nextFrom(m[0], m[1] + replaceText.value.length));
+      });
+      $('#replace-all').addEventListener('click', async () => {
+        if (!matches.length || saving || blocked()) return;
+        const byLine = inLine, total = matches.length, y = scrollY;
+        if (await save([...byLine].map(([n, found]) => [n, swap(text[n], found)]))) {
+          hold(y);
+          toast(total + (total === 1 ? ' match' : ' matches') + ' replaced. Undo is at the top.');
+        }
+      });
+    }
+    count();
+  })();
+  </script>
+  {% endif %}
 </body>
 </html>
