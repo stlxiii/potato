@@ -31,6 +31,7 @@ import media
 import merging
 import presets
 import settings
+import texts
 import volumes
 
 
@@ -145,8 +146,6 @@ KINDS = {
 # Only the contents tell (read_text), and those are read when a file is tapped, not to list a folder,
 # which would wake sleeping disks. Files of these kinds aren't text, so they're never read.
 NOT_TEXT = {"video", "audio", "image", "archive"}
-OLD_DOS = {".nfo", ".diz"}  # often drawn with the characters of old PCs
-CONTROLS = bytes(set(range(32)) - set(b"\t\n\r\f\b\x1a\x1b")) + b"\x7f"  # hardly ever in text
 VIEW_MAX = 1024 * 1024  # bytes shown; the rest of a bigger file is left out
 
 
@@ -1077,27 +1076,37 @@ def stop_counting() -> None:
         size_stop.set()
 
 
-def read_text(path: Path) -> tuple[str, bool]:
-    """The start of a text file (up to VIEW_MAX bytes) as text, and whether some was left out.
-    ValueError if it isn't text."""
+def read_start(path: Path) -> tuple[bytes, bool]:
+    """The start of a file, up to VIEW_MAX bytes, and whether some was left out."""
     with open(path, "rb") as f:
         data = f.read(VIEW_MAX + 1)
-    cut = len(data) > VIEW_MAX
-    data = data[:VIEW_MAX]
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        text = data.decode("utf-16", errors="replace")
-        if "\0" in text:
-            raise ValueError("not a text file")
-        return text, cut
-    controls = len(data) - len(data.translate(None, CONTROLS))
-    if b"\0" in data or controls > len(data) * 0.03 or data.startswith(b"%PDF-"):
-        raise ValueError("not a text file")
-    for trim in range(4 if cut else 1):  # the cut may split a character in two
-        try:
-            return data[:len(data) - trim].decode("utf-8-sig"), cut
-        except UnicodeDecodeError:
-            pass
-    return data.decode("cp437" if path.suffix.lower() in OLD_DOS else "cp1252", errors="replace"), cut  # older files
+    return data[:VIEW_MAX], len(data) > VIEW_MAX
+
+
+def read_text(path: Path) -> tuple[str, bool]:
+    """The start of a text file as text, and whether some was left out. ValueError if it isn't text."""
+    data, cut = read_start(path)
+    return texts.decode(data, path.suffix, cut)[0], cut
+
+
+def is_subtitle(path: Path) -> bool:
+    """Whether the viewer shows a file line by line, to search and edit. Markdown stays formatted."""
+    return path.suffix.lower() in settings.subtitle_exts() and path.suffix.lower() != ".md"
+
+
+def why_not_editable(path: Path, data: bytes, cut: bool) -> str | None:
+    """Why a subtitle file can't be edited now, or None."""
+    if read_only():
+        return READ_ONLY_MESSAGE
+    if mark_for(relative(path), db.active_marks()):
+        return "It's in the trash. Restore it first."
+    if not can_remove(path):
+        return "This file is read-only."
+    if cut:
+        return "This file is too long to edit here."
+    if not texts.editable(data, path.suffix):
+        return "This file has characters potato can't read, so it can't be edited here."
+    return None
 
 
 def text_file(rel_in: str) -> Path:
@@ -1163,7 +1172,10 @@ def view():
     try:
         path = text_file(rel_in)
         st = path.stat()
-        text, cut = read_text(path)
+        data, cut = read_start(path)
+        text = texts.decode(data, path.suffix, cut)[0]
+        subtitle = is_subtitle(path)
+        locked = why_not_editable(path, data, cut) if subtitle else None
     except (ValueError, OSError):
         flash("That file can't be shown.", "error")
         return redirect(url_for("index", path=posixpath.dirname(rel_in)))
@@ -1171,9 +1183,49 @@ def view():
     markdown = path.suffix.lower() == ".md"
     modified = datetime.fromtimestamp(st.st_mtime)
     return render_template("view.html", name=path.name, folder=folder, folder_name=Path(folder).name or "Files",
+                           lines=texts.lines(text) if subtitle else None, rel=relative(path), version=texts.version(data),
+                           locked=locked, tap_to_type=settings.get("tap_to_type"),
                            markdown=markdown, text=text, cut=cut, cut_h=human_size(VIEW_MAX), size_h=human_size(st.st_size),
                            mtime_text=modified.strftime("%b %d, %Y %H:%M"), mtime_iso=modified.isoformat(timespec="minutes"),
                            body=Markup(MARKDOWN.render(text, {"folder": folder, "subtitle_exts": settings.subtitle_exts()})) if markdown else None)
+
+
+EDIT_WAIT = 10  # seconds to wait for the worker
+
+
+@app.route("/view/edit", methods=["POST"])
+def edit_lines():
+    """Change lines of a subtitle file. The page sends the version it has and the lines that change;
+    worker.py writes them, and this waits for the outcome."""
+    asked = request.get_json(silent=True)
+    try:
+        if not isinstance(asked, dict) or not isinstance(asked.get("path"), str):
+            raise ValueError("Couldn't save that. Reload the page and try again.")
+        path = text_file(asked["path"])
+        if not is_subtitle(path):
+            raise ValueError("Only subtitle files can be edited.")
+        data, cut = read_start(path)
+        problem = why_not_editable(path, data, cut) or db.in_use(relative(path))
+        if problem:
+            raise ValueError(problem)
+        if texts.version(data) != asked.get("version"):
+            raise ValueError(texts.CHANGED)
+        if len(texts.edit(data, path.suffix, asked.get("changes"))) > VIEW_MAX:
+            raise ValueError("That would make the file too long to edit here.")
+    except (ValueError, OSError) as exc:
+        return jsonify(ok=False, error=sentence(str(exc)) if isinstance(exc, ValueError) else "Couldn't read the file."), 409
+    job_id = db.add_edit(relative(path), asked["version"], asked["changes"])
+    deadline = time.monotonic() + EDIT_WAIT
+    while time.monotonic() < deadline:
+        time.sleep(0.05)
+        row = db.job(job_id)
+        if row["status"] == "done":
+            return jsonify(ok=True, version=row["data"])
+        if row["status"] == "failed":
+            return jsonify(ok=False, error=sentence(row["note"])), 409
+    db.cancel_job(job_id)  # one the worker never picked up is dropped, not done some time later
+    return jsonify(ok=False, error="The worker didn't answer, so nothing was saved. Check the Log." if db.job(job_id)["status"] == "cancelled"
+                   else "Saving is taking longer than usual. Reload the page in a moment to see it."), 503
 
 
 @app.route("/video-info")

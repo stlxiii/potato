@@ -37,10 +37,10 @@ CREATE TABLE IF NOT EXISTS log (
     line TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS log_by_source ON log (source, id);
--- Copy, move, rename and restore jobs. The web app queues them; worker.py carries them out.
+-- Copy, move, rename, restore and edit jobs. The web app queues them; worker.py carries them out.
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL,              -- copy | move | rename | restore
+    kind TEXT NOT NULL,              -- copy | move | rename | restore | edit
     src TEXT NOT NULL,               -- item to copy or move, relative to DATA_ROOT (for a restore, in the trash)
     dest_dir TEXT NOT NULL,          -- folder to put it in
     dest TEXT,                       -- where it ended up (set by the worker; for a rename, the new path)
@@ -51,8 +51,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at INTEGER NOT NULL,
     finished_at INTEGER,
     note TEXT,                       -- how it went, or why it failed
-    "replace" INTEGER NOT NULL DEFAULT 0      -- 1: takes the place of a file with its name in dest_dir (that
+    "replace" INTEGER NOT NULL DEFAULT 0,     -- 1: takes the place of a file with its name in dest_dir (that
                                      -- one goes to the trash), or merges with a folder
+    data TEXT                        -- for an edit: the version to change and the changed lines, as JSON; once
+                                     -- it's done, the new version
 );
 -- Options saved from the Options dialog (see settings.py).
 -- Potato: videos to shrink. The web app queues them; worker.py does them one at a time.
@@ -172,6 +174,8 @@ def connect() -> sqlite3.Connection:
             conn.executescript("ALTER TABLE marks ADD COLUMN origin TEXT; UPDATE marks SET origin = '';")
         if "replace" not in [row["name"] for row in conn.execute("PRAGMA table_info(jobs)")]:
             conn.executescript('ALTER TABLE jobs ADD COLUMN "replace" INTEGER NOT NULL DEFAULT 0;')
+        if "data" not in [row["name"] for row in conn.execute("PRAGMA table_info(jobs)")]:
+            conn.executescript("ALTER TABLE jobs ADD COLUMN data TEXT;")
         conn.executescript(STATS_START)
         _started = True
     return conn
@@ -546,6 +550,14 @@ def add_rename(src: str, dest: str, is_dir: bool) -> int:
         return conn.execute(
             "INSERT INTO jobs (kind, src, dest_dir, dest, is_dir, created_at) VALUES ('rename', ?, ?, ?, ?, ?)",
             (src, os.path.dirname(src), dest, int(is_dir), int(time.time()))).lastrowid
+
+
+def add_edit(src: str, version: str, changes: list) -> int:
+    """Queue changing lines of a text file (see texts.edit) for the worker. Returns the job's id."""
+    with connect() as conn:
+        return conn.execute(
+            "INSERT INTO jobs (kind, src, dest_dir, is_dir, created_at, data) VALUES ('edit', ?, ?, 0, ?, ?)",
+            (src, os.path.dirname(src), int(time.time()), json.dumps({"version": version, "changes": changes}))).lastrowid
 
 
 def add_restore(row: sqlite3.Row) -> int:

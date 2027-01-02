@@ -25,6 +25,7 @@ import media
 import merging
 import presets
 import settings
+import texts
 import volumes
 
 ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
@@ -819,6 +820,9 @@ def recover_jobs() -> None:
                 finish_job(conn, job["id"], "failed" if src_there else "done",
                            "Interrupted by a restart. Try again." if src_there else "Restored.")
             continue
+        if job["kind"] == "edit":
+            recover_edit(job)
+            continue
         if job["kind"] == "rename":  # one rename: done or not, nothing to clean up
             done = not src_there and dest is not None and (dest.exists() or dest.is_symlink())
             with db.connect() as conn:
@@ -866,8 +870,8 @@ def transfer_loop() -> None:
             time.sleep(5)
 
 
-# ---- Rename, delete and restore -------------------------------------------------
-# The web app queues a rename or a restore and waits for it, so this thread picks them up within a
+# ---- Rename, edit, delete and restore -------------------------------------------------
+# The web app queues a rename, an edit or a restore and waits for it, so this thread picks them up within a
 # fraction of a second, apart from the copies and moves (which can take hours), and moves deleted
 # items to the trash folder. An item is renamed only within its own folder and never over another one.
 
@@ -912,9 +916,87 @@ def run_rename(job) -> None:
         log(f"could not rename {src_rel} to {os.path.basename(dest_rel)}: {reason}")
 
 
+def edit_names(job) -> tuple[Path, Path, Path]:
+    """The file an edit changes, and the hidden names the new and the old version have for a moment."""
+    src = target_for(job["src"])
+    return src, src.with_name(f".potato-edit-{job['id']}.new"), src.with_name(f".potato-edit-{job['id']}.old")
+
+
+def run_edit(job) -> None:
+    """Change lines of a text file. The new version is complete before it takes the old one's place."""
+    job_id, rel = job["id"], job["src"]
+    new = None
+    try:
+        asked = json.loads(job["data"])
+        src, new_path, old = edit_names(job)
+        with FILES_LOCK:
+            if src.is_symlink() or not src.is_file():
+                raise ValueError("It's no longer there.")
+            if in_trash(rel):
+                raise ValueError("It's in the trash. Restore it first.")
+            busy = db.in_use(rel)
+            if busy:
+                raise ValueError(busy)
+            data = src.read_bytes()
+            if texts.version(data) != asked["version"]:
+                raise ValueError(texts.CHANGED)
+            out = texts.edit(data, src.suffix, asked["changes"])
+            new = new_path
+            with open(new, "xb") as f:
+                f.write(out)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                shutil.copymode(src, new)
+            except OSError:
+                pass  # some file systems refuse
+            os.rename(src, old)
+            try:
+                os.rename(new, src)
+            except OSError:
+                os.rename(old, src)
+                raise
+            new = None
+            old.unlink()
+            with db.connect() as conn:
+                conn.execute("UPDATE jobs SET data = ? WHERE id = ?", (texts.version(out), job_id))
+                finish_job(conn, job_id, "done", "Saved.")
+        count = len(asked["changes"])
+        log(f"edited {rel}: " + (f"line {asked['changes'][0][0] + 1}" if count == 1 else f"{count} lines"))
+    except (OSError, ValueError) as exc:
+        if new is not None:
+            remove_partial(new)
+        reason = str(exc) if isinstance(exc, ValueError) else f"Couldn’t save it: {exc.strerror or exc}."
+        with db.connect() as conn:
+            conn.execute("UPDATE jobs SET data = NULL WHERE id = ?", (job_id,))
+            finish_job(conn, job_id, "failed", reason)
+        log(f"could not edit {rel}: {reason}")
+
+
+def recover_edit(job) -> None:
+    """An edit cut short by a restart: the file is either as it was or changed, never half of it."""
+    done = False
+    try:
+        src, new, old = edit_names(job)
+        if old.is_file():
+            done = True
+            if not (src.exists() or src.is_symlink()):  # stopped between the two renames
+                done = new.is_file()
+                os.rename(new if done else old, src)
+            if old.is_file():
+                old.unlink()
+        if new.is_file():
+            new.unlink()
+    except (OSError, ValueError) as exc:
+        log(f"could not tidy up after an edit of {job['src']}: {exc}")
+    with db.connect() as conn:
+        conn.execute("UPDATE jobs SET data = NULL WHERE id = ?", (job["id"],))
+        finish_job(conn, job["id"], "done" if done else "failed", "Saved." if done else "Interrupted by a restart. Try again.")
+
+
 def claim_rename(read_only: bool = False):
-    """The next rename or restore. Read-only mode only holds back renames."""
-    kinds = "('restore')" if read_only else "('rename', 'restore')"
+    """The next rename, restore or edit. Read-only mode only lets restores through."""
+    kinds = "('restore')" if read_only else "('rename', 'restore', 'edit')"
     with db.connect() as conn:
         job = conn.execute(f"SELECT * FROM jobs WHERE status = 'pending' AND kind IN {kinds} ORDER BY id LIMIT 1").fetchone()
         if job and conn.execute("UPDATE jobs SET status = 'running' WHERE id = ? AND status = 'pending'",
@@ -933,7 +1015,7 @@ def rename_loop() -> None:
             if job is None:
                 time.sleep(0.25)
                 continue
-            (run_restore if job["kind"] == "restore" else run_rename)(job)
+            {"restore": run_restore, "rename": run_rename, "edit": run_edit}[job["kind"]](job)
         except Exception as exc:  # keep going with the next one
             log(f"error in rename: {exc!r}")
             time.sleep(5)
